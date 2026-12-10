@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { Env } from "../env";
 import { call, CSRF, mockGitHub, refuse, sessionCookie, setCookie } from "./helpers";
 
-const dispatch = async (headers: Record<string, string>) =>
-  call("/api/r/octo/repo/dispatch", { method: "POST", headers: { Cookie: await sessionCookie(), ...headers }, body: "{}" });
+const dispatch = async (headers: Record<string, string>, bindings: Partial<Env> = {}) =>
+  call("/api/r/octo/repo/dispatch", { method: "POST", headers: { Cookie: await sessionCookie(), ...headers }, body: "{}" }, bindings);
 
 describe("CSRF on /api mutations", () => {
   it.each([
@@ -52,7 +53,7 @@ describe("rate limits", () => {
   });
 
   it("429 with Retry-After when the write limit refuses", async () => {
-    const res = await call("/api/r/octo/repo/dispatch", { method: "POST", headers: { ...CSRF, "Content-Type": "application/json", Cookie: await sessionCookie() }, body: "{}" }, { RL_WRITE: refuse });
+    const res = await dispatch({ ...CSRF, "Content-Type": "application/json" }, { RL_WRITE: refuse });
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("60");
   });
