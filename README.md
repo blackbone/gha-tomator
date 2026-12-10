@@ -40,13 +40,16 @@ Deploys run in Cloudflare, not in this repo's CI. In the Cloudflare dashboard: W
 
 | Setting | Production Worker `githubkins` | Preview Worker `githubkins-preview` |
 |---|---|---|
-| Branch | production branch (`main`) | branch you deploy for testing |
+| Branch (Settings → Build → Branch control) | production branch (`main`) | branch you deploy for testing |
+| Builds for non-production branches | **off** | **off** |
 | Build command | `pnpm i --frozen-lockfile && pnpm build` | same |
 | Deploy command | `npx wrangler deploy` | `npx wrangler deploy` |
 | Build variable | — | `CLOUDFLARE_ENV=preview` |
 | GitHub App | production App | preview App |
 
-`pnpm build` runs `vite build`; `@cloudflare/vite-plugin` writes the deployable Worker config to `dist/`, and plain `wrangler deploy` picks it up. The environment is chosen at build time by `CLOUDFLARE_ENV` (it selects `env.preview` in `wrangler.jsonc`), so don't pass `--env` to `wrangler deploy`.
+Turn off "Builds for non-production branches" on both Workers (Cloudflare turns it on by default). If it stays on, the production Worker uploads a preview version for every other branch. That version is built without `CLOUDFLARE_ENV`, runs with the production App and secrets, and its callback URL isn't registered, so sign-in fails. To test a branch, point `githubkins-preview` at it.
+
+`pnpm build` runs `tsc -b && vite build`, so a type error fails the Workers Build too; `@cloudflare/vite-plugin` writes the deployable Worker config to `dist/`, and plain `wrangler deploy` picks it up. The environment is chosen at build time by `CLOUDFLARE_ENV` (it selects `env.preview` in `wrangler.jsonc`), so don't pass `--env` to `wrangler deploy`.
 
 Preview uses a separate Worker with a fixed URL because a GitHub App only accepts exact callback URLs: register `https://githubkins-preview.<your-subdomain>.workers.dev/auth/callback` in the preview App. Per-branch preview URLs work only if you add each one as a callback URL too.
 
