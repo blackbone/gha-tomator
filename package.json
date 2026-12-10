@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.28.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/check-main-chunk.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test": "vitest run",
