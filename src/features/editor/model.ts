@@ -31,10 +31,10 @@ export const parseLayout = (t: string | null): Layout | null => {
   }
 };
 
-/** Positions of the graph's groups and jobs: stale entries of removed files/jobs never appear. */
+/** Positions of the graph's groups and jobs, rounded to whole pixels to keep diffs quiet; removed files/jobs never appear. */
 export function layoutOf(nodes: Node[]): Layout {
   const l: Layout = { v: 1, groups: {}, nodes: {} };
-  for (const n of nodes) (n.type === "group" ? l.groups : l.nodes)[n.id] = { x: n.position.x, y: n.position.y };
+  for (const n of nodes) (n.type === "group" ? l.groups : l.nodes)[n.id] = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
   return l;
 }
 

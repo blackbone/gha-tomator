@@ -280,6 +280,19 @@ describe("layout", () => {
     expect(s.changedFiles()).toEqual([]);
   });
 
+  it("Pin on: moves, addJob and fractional positions update the json", () => {
+    const s = make();
+    s.setPinned(true);
+    const first = json(s)!.after;
+    s.move(n(B, "lint"), 40.4, 50.6);
+    expect(parseLayout(json(s)!.after)!.nodes[n(B, "lint")]).toEqual({ x: 40, y: 51 });
+    s.move(B, 300, 400);
+    expect(parseLayout(json(s)!.after)!.groups[B]).toEqual({ x: 300, y: 400 });
+    s.addJob(B, "sign");
+    expect(parseLayout(json(s)!.after)!.nodes[n(B, "sign")]).toBeDefined();
+    expect(json(s)!.after).not.toBe(first);
+  });
+
   it("existing file is the starting layout, stale entries are dropped, new nodes are auto-placed", () => {
     const s = withLayout(JSON.stringify({ v: 1, groups: { "ci:.github/workflows/gone.yml": { x: 9, y: 9 } }, nodes: { [n(B, "lint")]: { x: 7, y: 8 }, [n(B, "gone")]: { x: 1, y: 1 } } }));
     expect(s.layout().nodes[n(B, "lint")]).toEqual({ x: 7, y: 8 });
