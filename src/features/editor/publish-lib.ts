@@ -1,0 +1,59 @@
+import { applyPatch, structuredPatch } from "diff";
+import type { PublishBody } from "@shared/schemas";
+import { parseWorkflow } from "@/lib/yaml/workflow";
+import { fileName } from "./model";
+
+/** A ci file as loaded (`before`, "" when new) and as edited (`after`, null when deleted). */
+export type Changed = { path: string; before: string; after: string | null };
+
+export const publishBody = (changed: Changed[], baseHead: string, mode: PublishBody["mode"], message: string): PublishBody => ({
+  files: changed.filter((f) => f.after !== f.before).map((f) => ({ path: f.path, content: f.after })),
+  baseHead,
+  mode,
+  message,
+});
+
+const jobs = (text: string | null) => {
+  const p = text ? parseWorkflow(text) : null;
+  return new Map(p?.ok ? p.jobs.map((j) => [j.id, j.needs]) : []);
+};
+const minus = (a: string[], b: string[]) => a.filter((x) => !b.includes(x));
+
+/** One file's summary: added/removed jobs and needs changes, or a generic fallback. */
+function summary(f: Changed): string {
+  if (f.after === null) return `delete ${fileName(f.path)}`;
+  const a = jobs(f.before), b = jobs(f.after);
+  const added = minus([...b.keys()], [...a.keys()]), removed = minus([...a.keys()], [...b.keys()]);
+  const parts = [added.length ? `add job ${added.join(", ")}` : "", removed.length ? `remove job ${removed.join(", ")}` : ""];
+  for (const [id, needs] of b) {
+    const old = a.get(id);
+    if (!old) continue;
+    const plus = minus(needs, old), drop = minus(old, needs);
+    if (plus.length) parts.push(`${id} needs ${plus.join(", ")}`);
+    if (drop.length) parts.push(`${id} drops ${drop.join(", ")}`);
+  }
+  return parts.filter(Boolean).join("; ") || `update ${fileName(f.path)}`;
+}
+
+const stem = (path: string) => fileName(path).replace(/\.(ya?ml|json)$/, "");
+
+/** e.g. `ci(build): add job sign; package needs prepare`; several files: `ci(build, test): build: …; test: …`. */
+export function defaultMessage(changed: Changed[]): string {
+  const files = changed.filter((f) => f.after !== f.before);
+  const scope = files.map((f) => stem(f.path)).join(", ");
+  const body = files.length === 1 ? summary(files[0]!) : files.map((f) => `${stem(f.path)}: ${summary(f)}`).join("; ");
+  return `ci(${scope}): ${body}`.slice(0, 5000);
+}
+
+export type Rebased = { ok: true; text: string } | { ok: false; conflict: "deleted" | "overlap" };
+
+/** Re-apply the local edit (original → edited) onto the fresh upstream text; fresh null = deleted upstream. */
+export function rebase(original: string, edited: string, fresh: string | null): Rebased {
+  if (fresh === null) return { ok: false, conflict: "deleted" };
+  if (fresh === original) return { ok: true, text: edited };
+  const text = applyPatch(fresh, structuredPatch("a", "b", original, edited));
+  return text === false ? { ok: false, conflict: "overlap" } : { ok: true, text };
+}
+
+export const compareUrl = (owner: string, repo: string, base: string, head: string) =>
+  `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${base}...${head}`;
