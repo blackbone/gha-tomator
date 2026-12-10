@@ -61,11 +61,15 @@ describe("GET /runs/:id", () => {
 
 describe("GET /runs/:id/result", () => {
   const SIGNED = "https://pipelines.actions.githubusercontent.com/zip?sig=s";
-  const mock = (zip: Uint8Array, artifacts = [{ id: 3, name: "result", expired: false }]) =>
+  const ARTS = `GET ${RUN}/artifacts?name=result`;
+  const ZIP = `GET ${API}/repos/octo/repo/actions/artifacts/3/zip`;
+  /** Happy-path routes for a live `result` artifact; `extra` replaces single routes. */
+  const mock = (zip: Uint8Array, extra: Parameters<typeof mockGitHub>[0] = {}) =>
     mockGitHub({
-      [`GET ${RUN}/artifacts?name=result`]: () => Response.json({ artifacts }),
-      [`GET ${API}/repos/octo/repo/actions/artifacts/3/zip`]: () => new Response(null, { status: 302, headers: { location: SIGNED } }),
+      [ARTS]: () => Response.json({ artifacts: [{ id: 3, name: "result", expired: false }] }),
+      [ZIP]: () => new Response(null, { status: 302, headers: { location: SIGNED } }),
       [`GET ${SIGNED}`]: () => new Response(zip),
+      ...extra,
     });
   const result = async () => (await get("/api/r/octo/repo/runs/9/result")).json();
 
@@ -102,19 +106,12 @@ describe("GET /runs/:id/result", () => {
   });
 
   it("passes GitHub's status through when the zip request has no Location", async () => {
-    mockGitHub({
-      [`GET ${RUN}/artifacts?name=result`]: () => Response.json({ artifacts: [{ id: 3, name: "result", expired: false }] }),
-      [`GET ${API}/repos/octo/repo/actions/artifacts/3/zip`]: () => new Response(null, { status: 410 }),
-    });
+    mock(new Uint8Array(), { [ZIP]: () => new Response(null, { status: 410 }) });
     expect((await get("/api/r/octo/repo/runs/9/result")).status).toBe(410);
   });
 
   it("502 when the signed-URL download fails", async () => {
-    mockGitHub({
-      [`GET ${RUN}/artifacts?name=result`]: () => Response.json({ artifacts: [{ id: 3, name: "result", expired: false }] }),
-      [`GET ${API}/repos/octo/repo/actions/artifacts/3/zip`]: () => new Response(null, { status: 302, headers: { location: SIGNED } }),
-      [`GET ${SIGNED}`]: () => new Response(null, { status: 403 }),
-    });
+    mock(new Uint8Array(), { [`GET ${SIGNED}`]: () => new Response(null, { status: 403 }) });
     const res = await get("/api/r/octo/repo/runs/9/result");
     expect(res.status).toBe(502);
     expect(await res.json()).toMatchObject({ message: "artifact download 403" });
@@ -126,7 +123,7 @@ describe("GET /runs/:id/result", () => {
   });
 
   it("null without a live result artifact", async () => {
-    const calls = mock(new Uint8Array(), [{ id: 3, name: "result", expired: true }]);
+    const calls = mock(new Uint8Array(), { [ARTS]: () => Response.json({ artifacts: [{ id: 3, name: "result", expired: true }] }) });
     expect(await result()).toEqual({ result: null });
     expect(calls).toHaveLength(1);
   });
