@@ -3,12 +3,15 @@ import { cn } from "@/lib/utils";
 
 export function Diff({ path, before, after }: { path: string; before: string; after: string | null }) {
   const p = structuredPatch(path, path, before, after ?? "", "", "", { context: 3 });
+  const count = (c: string) => p.hunks.reduce((n, h) => n + h.lines.filter((l) => l[0] === c).length, 0);
   return (
     <div className="border border-border rounded-md overflow-hidden">
       <div className="px-3 py-1.5 bg-panel border-b border-border mono text-[12px] flex gap-2">
         <span className="font-semibold">{path}</span>
         {after === null && <span className="text-bad">deleted</span>}
         {!before && after !== null && <span className="text-ok">new</span>}
+        <span className="ml-auto text-ok">+{count("+")}</span>
+        <span className="text-bad">−{count("-")}</span>
       </div>
       <pre className="m-0 text-[12px] leading-5 mono overflow-x-auto">
         {p.hunks.map((h, i) => (

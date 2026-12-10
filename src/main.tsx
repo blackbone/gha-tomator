@@ -47,7 +47,12 @@ const router = createBrowserRouter([
       { path: ":owner/:repo/checks", element: <Navigate to="../actions" replace relative="path" /> },
       { path: ":owner/:repo/builds", element: <Navigate to="../actions" replace relative="path" /> },
       { path: ":owner/:repo/runs/:id", element: <RunCard /> },
-      { path: ":owner/:repo/editor", element: <Suspense fallback={<Page><Empty>Loading editor…</Empty></Page>}><Editor /></Suspense> },
+      {
+        // one element for the graph and `publish`: both screens share the editor store, which lives in Editor
+        path: ":owner/:repo/editor",
+        element: <Suspense fallback={<Page><Empty>Loading editor…</Empty></Page>}><Editor /></Suspense>,
+        children: [{ index: true, element: null }, { path: "publish", element: null }],
+      },
     ],
   },
 ]);

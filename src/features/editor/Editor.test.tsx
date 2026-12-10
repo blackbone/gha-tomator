@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import type { CiTree } from "@shared/schemas";
 import { Editor } from "./Editor";
 import { FileList } from "./FileList";
@@ -10,14 +11,15 @@ import type { EditorStore } from "./store";
 const m = vi.hoisted(() => ({ api: vi.fn(), repo: {} as Record<string, unknown>, fitView: vi.fn(), store: null as null | EditorStore }));
 vi.mock("@/api/client", async (orig) => ({ ...(await orig<object>()), api: m.api }));
 vi.mock("@/features/repo", () => ({ useRepoParams: () => ({ owner: "acme", repo: "app", base: "/api/r/acme/app" }), useRepo: () => m.repo }));
+vi.mock("@/features/auth/auth", () => ({ useMe: () => ({ data: { login: "bb" } }) }));
 vi.mock("@/components/Layout", () => ({ Page: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
+// the publish screen has no canvas: capture the workspace store where it is created
+vi.mock("./store", async (orig) => {
+  const mod = await orig<typeof import("./store")>();
+  return { ...mod, createEditorStore: (...a: Parameters<typeof mod.createEditorStore>) => (m.store = mod.createEditorStore(...a)) };
+});
 // React Flow needs layout APIs happy-dom lacks; the graph itself is covered by model.test.ts.
-vi.mock("./Canvas", () => ({
-  Canvas: ({ store }: { store: EditorStore }) => {
-    m.store = store;
-    return null;
-  },
-}));
+vi.mock("./Canvas", () => ({ Canvas: () => null }));
 vi.mock("@xyflow/react", async (orig) => ({ ...(await orig<object>()), useReactFlow: () => ({ fitView: m.fitView }) }));
 
 const BUILD = "on: workflow_call\njobs:\n  lint:\n    runs-on: ubuntu-latest\n";
@@ -33,9 +35,11 @@ const SKIPPED = { skipped: [] as string[] };
 const tree = (baseHead: string | null = HEAD): CiTree => ({ ...SKIPPED, baseHead, defaultBranch: "master", layout: null, files });
 const writable = { isPending: false, isError: false, data: { permissions: { push: true } } };
 
-function show(onPublish?: (f: unknown) => void) {
+function show(path = "/acme/app/editor") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}><Editor onPublish={onPublish} /></QueryClientProvider>);
+  const router = createMemoryRouter([{ path: "/:owner/:repo/editor", element: <Editor />, children: [{ index: true, element: null }, { path: "publish", element: null }] }], { initialEntries: [path] });
+  render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
+  return router;
 }
 
 beforeEach(() => {
@@ -106,25 +110,24 @@ describe("Editor", () => {
   it("counts restored edits, marks the file and publishes the changed files", async () => {
     const after = BUILD.replace("ubuntu-latest", "macos-latest");
     sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: HEAD, texts: { "ci:.github/workflows/build.yml": after } }));
-    const onPublish = vi.fn();
-    show(onPublish);
+    const router = show();
     expect(await screen.findByText("1 change in 1 file")).toBeTruthy();
     expect(screen.getByText("build.yml").parentElement!.textContent).toContain("modified");
+    expect(m.store!.changedFiles()).toEqual([{ path: ".github/workflows/build.yml", before: BUILD, after }]);
     fireEvent.click(screen.getByText("Publish…"));
-    expect(onPublish).toHaveBeenCalledWith([{ path: ".github/workflows/build.yml", before: BUILD, after }]);
+    expect(router.state.location.pathname).toBe("/acme/app/editor/publish");
+    expect(await screen.findByText("Publish to ci")).toBeTruthy();
   });
 
   it("Pin layout alone enables Publish with ci-graph.json, and a move while pinned updates it", async () => {
-    const onPublish = vi.fn();
-    show(onPublish);
+    show();
     await screen.findByText("No changes");
     fireEvent.click(screen.getByRole("button", { name: "Pin layout" }));
     expect(screen.getByText(/in 1 file$/)).toBeTruthy();
     const publish = screen.getByText("Publish…") as HTMLButtonElement;
     expect(publish.disabled).toBe(false);
     act(() => void m.store!.move("ci:.github/workflows/build.yml#lint", 500, 600));
-    fireEvent.click(publish);
-    const [[sent]] = onPublish.mock.calls as [[{ path: string; after: string }[]]];
+    const sent = m.store!.changedFiles();
     expect(sent.map((f) => f.path)).toEqual([".github/ci-graph.json"]);
     expect(JSON.parse(sent[0]!.after).nodes["ci:.github/workflows/build.yml#lint"]).toEqual({ x: 500, y: 600 });
   });
@@ -177,6 +180,156 @@ describe("Editor properties column", () => {
     selectLint();
     expect((col.getByLabelText("runs-on") as HTMLInputElement).disabled).toBe(true);
     expect(col.queryByText("Delete job")).toBeNull();
+  });
+});
+
+describe("Publish screen", () => {
+  const B = "ci:.github/workflows/build.yml";
+  const VALID = "on: workflow_call\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo lint\n";
+  const EDITED = VALID.replace("echo lint", "echo edited");
+  const NEW = "e90b3d2".padEnd(40, "0");
+  const ciFiles = (build: string) => files.map((f) => (f.branch === "ci" ? { ...f, text: f.path.endsWith("build.yml") ? build : VALID } : f));
+  const at = (head: string, build = VALID): CiTree => ({ ...tree(head), files: ciFiles(build) });
+  let publish: ReturnType<typeof vi.fn<(body: unknown) => Promise<unknown>>>;
+  let fresh: CiTree;
+
+  beforeEach(() => {
+    publish = vi.fn();
+    fresh = at(HEAD);
+    sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: HEAD, texts: { [B]: EDITED } }));
+    m.api.mockImplementation((path: string, init?: { body?: unknown }) => {
+      if (path.endsWith("/publish")) return publish(init?.body);
+      if (path.endsWith("/ci-tree")) return Promise.resolve(fresh);
+      return Promise.reject(new Error(`unexpected ${path}`));
+    });
+    // first ci-tree load: the editor's snapshot
+    m.api.mockImplementationOnce(() => Promise.resolve(at(HEAD)));
+  });
+  const write = () => screen.getByRole("button", { name: /^Write/ }) as HTMLButtonElement;
+  const open = async () => {
+    show("/acme/app/editor/publish");
+    await screen.findByText("Publish to ci");
+    await vi.waitFor(() => expect(screen.getAllByText(": passed")).toHaveLength(4));
+  };
+
+  it("shows the diff, passing validation, the default message and commits", async () => {
+    const result = { mode: "commit", oid: NEW, url: "https://github.com/acme/app/commit/e90b3d2" };
+    publish.mockResolvedValue(result);
+    await open();
+    expect(screen.getByTitle(HEAD).textContent).toBe("c1a07e4");
+    expect(screen.getByText("+1")).toBeTruthy();
+    expect(screen.getByText("−1")).toBeTruthy();
+    expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe("ci(build): update build.yml");
+    expect(screen.getByText("as bb")).toBeTruthy();
+    fresh = at(NEW, EDITED);
+    fireEvent.click(write());
+    expect((await screen.findByRole("link", { name: "e90b3d2" })).getAttribute("href")).toBe(result.url);
+    expect(publish).toHaveBeenCalledWith({ files: [{ path: ".github/workflows/build.yml", content: EDITED }], baseHead: HEAD, mode: "commit", message: "ci(build): update build.yml" });
+    expect(m.store!.getState().tree!.baseHead).toBe(NEW);
+    expect(m.store!.dirty()).toBe(false);
+    expect(sessionStorage.getItem("gk:editor:acme/app")).toBeNull();
+    expect(write().disabled).toBe(true);
+  });
+
+  it("on 409 stale keeps edits, links the new commits and rebases onto the new head", async () => {
+    const { ApiError } = await import("@/api/client");
+    publish.mockRejectedValue(new ApiError(409, { error: "stale", message: "moved", head: NEW }));
+    await open();
+    fireEvent.click(write());
+    expect(await screen.findByText(/Branch ci moved: c1a07e4 → e90b3d2\. Write rejected, edits kept\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /New commits/ }).getAttribute("href")).toBe(`https://github.com/acme/app/compare/${HEAD}...${NEW}`);
+    expect(write().disabled).toBe(true);
+    const upstream = VALID.replace("on: workflow_call", "on:\n  workflow_call:");
+    fresh = at(NEW, upstream);
+    fireEvent.click(screen.getByRole("button", { name: "Rebase edits onto e90b3d2" }));
+    await vi.waitFor(() => expect(m.store!.getState().tree!.baseHead).toBe(NEW));
+    expect(m.store!.getState().texts[B]).toBe(upstream.replace("echo lint", "echo edited"));
+    expect(screen.queryByText(/Branch ci moved/)).toBeNull();
+    expect(screen.getByTitle(NEW).textContent).toBe("e90b3d2");
+    await vi.waitFor(() => expect(write().disabled).toBe(false));
+  });
+
+  it("lists rebase conflicts and keeps the user's text", async () => {
+    const { ApiError } = await import("@/api/client");
+    publish.mockRejectedValue(new ApiError(409, { error: "stale", head: NEW }));
+    await open();
+    fireEvent.click(write());
+    fresh = at(NEW, VALID.replace("echo lint", "echo theirs"));
+    fireEvent.click(await screen.findByRole("button", { name: "Rebase edits onto e90b3d2" }));
+    expect(await screen.findByText(/ci changed the same lines/)).toBeTruthy();
+    expect(m.store!.getState().texts[B]).toBe(EDITED);
+  });
+
+  it("on 409 protected offers a pull request and keeps the message", async () => {
+    const { ApiError } = await import("@/api/client");
+    publish.mockRejectedValueOnce(new ApiError(409, { error: "protected", message: "Changes must be made through a pull request." }));
+    await open();
+    fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "my message" } });
+    fireEvent.click(write());
+    expect(await screen.findByText(/Changes must be made through a pull request\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open a pull request instead" }));
+    expect((screen.getByLabelText(/Pull request to ci/) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe("my message");
+    publish.mockResolvedValue({ mode: "pr", url: "https://github.com/acme/app/pull/7", number: 7, branch: "ci-edit/bb-1" });
+    fireEvent.click(write());
+    expect((await screen.findByRole("link", { name: "pull request #7" })).getAttribute("href")).toBe("https://github.com/acme/app/pull/7");
+    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "pr", message: "my message" }));
+  });
+
+  it("on a network error says the outcome is unknown; reload with an unmoved ci allows a retry", async () => {
+    publish.mockRejectedValue(new TypeError("Failed to fetch"));
+    await open();
+    fireEvent.click(write());
+    expect(await screen.findByText(/unknown whether the write went through/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reload ci" }));
+    await vi.waitFor(() => expect(screen.queryByText(/unknown whether/)).toBeNull());
+    expect(write().disabled).toBe(false);
+    expect(m.store!.getState().texts[B]).toBe(EDITED);
+  });
+
+  it("shows other errors with errorText and keeps edits", async () => {
+    const { ApiError } = await import("@/api/client");
+    publish.mockRejectedValue(new ApiError(403, { message: "Resource not accessible by integration" }));
+    await open();
+    fireEvent.click(write());
+    expect(await screen.findByText(/Forbidden: Resource not accessible by integration/)).toBeTruthy();
+    expect(write().disabled).toBe(false);
+  });
+
+  it("blocks Write on validation errors and without push permission", async () => {
+    sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: HEAD, texts: { [B]: VALID.replace("    runs-on", "    needs: ghost\n    runs-on") } }));
+    show("/acme/app/editor/publish");
+    expect(await screen.findByText(/needs unknown job ghost/)).toBeTruthy();
+    expect(write().disabled).toBe(true);
+    cleanup();
+    m.repo = { isPending: false, isError: false, data: { permissions: { push: false } } };
+    m.api.mockImplementationOnce(() => Promise.resolve(at(HEAD)));
+    show("/acme/app/editor/publish");
+    expect(await screen.findByText(/Push permission on acme\/app required/)).toBeTruthy();
+  });
+
+  it("asks to rebase edits restored from an older ci before Write, using the files as they were there", async () => {
+    const OLD = "a".repeat(40);
+    sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: OLD, texts: { [B]: EDITED } }));
+    const current = VALID.replace("on: workflow_call", "on:\n  workflow_call:");
+    m.api.mockReset();
+    m.api.mockImplementation((path: string) =>
+      Promise.resolve(path.includes("/file?") ? { text: VALID } : at(HEAD, current)),
+    );
+    show("/acme/app/editor/publish");
+    expect(await screen.findByText(/restored from ci aaaaaaa; ci is now at c1a07e4/)).toBeTruthy();
+    expect(write().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Rebase edits onto c1a07e4" }));
+    await vi.waitFor(() => expect(m.store!.getState().restoredFromOlderBase).toBe(false));
+    expect(m.api).toHaveBeenCalledWith(`/api/r/acme/app/file?path=.github%2Fworkflows%2Fbuild.yml&ref=${OLD}`);
+    expect(m.store!.getState().texts[B]).toBe(current.replace("echo lint", "echo edited"));
+  });
+
+  it("goes back to the graph", async () => {
+    await open();
+    fireEvent.click(screen.getByText("← Back to graph"));
+    expect(await screen.findByText("ci @ c1a07e4")).toBeTruthy();
+    expect(m.store!.getState().texts[B]).toBe(EDITED);
   });
 });
 
