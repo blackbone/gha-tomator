@@ -1,3 +1,5 @@
+import { rateLimited, rateOk } from "@/lib/poll";
+
 export class ApiError extends Error {
   constructor(public status: number, public body: any, public retryAfter?: number) {
     super(body?.message ?? body?.error ?? `HTTP ${status}`);
@@ -10,8 +12,6 @@ export class ApiError extends Error {
 
 /** In-memory ETag cache: path → [etag, data]. A 304 returns the cached data. */
 const etags = new Map<string, [string, unknown]>();
-let pausedUntil = 0;
-export const rateLimitedUntil = () => pausedUntil;
 
 export async function api<T>(path: string, init?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
   const method = init?.method ?? "GET";
@@ -20,11 +20,12 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   if (cached) headers["If-None-Match"] = cached[0];
   if (method !== "GET") Object.assign(headers, { "Content-Type": "application/json", "X-Requested-With": "githubkins" });
   const r = await fetch(path, { method, headers, body: init?.body === undefined ? undefined : JSON.stringify(init.body), signal: init?.signal, credentials: "same-origin" });
+  if (r.ok || r.status === 304) rateOk();
   if (r.status === 304 && cached) return cached[1] as T;
   const body = r.status === 204 ? null : await r.json().catch(() => null);
   if (!r.ok) {
     const ra = Number(r.headers.get("retry-after")) || undefined;
-    if (r.status === 429 && ra) pausedUntil = Date.now() + ra * 1000;
+    if (r.status === 429) rateLimited(ra);
     if (r.status === 401) window.dispatchEvent(new Event("gk:unauth"));
     throw new ApiError(r.status, body, ra);
   }
