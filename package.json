@@ -2,6 +2,7 @@
   "name": "githubkins",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.28.0",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

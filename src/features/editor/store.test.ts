@@ -49,6 +49,7 @@ const tree = (baseHead = "a".repeat(40), build = BUILD): CiTree => ({
   baseHead,
   defaultBranch: "master",
   layout: null,
+  skipped: [],
   files: [
     { branch: "ci", path: ".github/workflows/build.yml", text: build, oid: "1" },
     { branch: "ci", path: ".github/workflows/deploy.yml", text: DEPLOY, oid: "2" },
