@@ -35,6 +35,7 @@ describe("serverValidate", () => {
   it("rejects bad YAML and missing jobs", () => {
     expect(serverValidate(P, "jobs: [\n")).toMatch(/^\.github/);
     expect(serverValidate(P, "on: push\n")).toMatch(/no jobs/);
+    expect(serverValidate(P, "jobs:\n  - a\n")).toMatch(/no jobs/);
   });
   it("checks JSON for the layout file", () => {
     expect(serverValidate(".github/ci-graph.json", '{"a":1}')).toBeNull();
