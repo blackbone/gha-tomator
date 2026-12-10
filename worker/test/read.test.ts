@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import { authed as get, mockGitHub } from "./helpers";
+import { decodeEtag, encodeEtag } from "../etag";
 
 const API = "https://api.github.com";
 const RUN = `${API}/repos/octo/repo/actions/runs/9`;
@@ -56,6 +57,74 @@ describe("GET /runs/:id", () => {
     expect(body.run).toMatchObject({ id: 9, name: "CI", conclusion: "success", actor: "octo", head_commit: { message: "m", author: "O" }, referenced_workflows: [] });
     expect(body.jobs).toEqual([{ id: 1, name: "build", status: "completed", conclusion: "success", labels: ["ubuntu-latest"], workflow_sha: null, steps: [{ number: 1, name: "s", status: "completed", conclusion: "success", started_at: "a", completed_at: "b" }] }]);
     expect(body.artifacts).toEqual([{ id: 3, name: "result", size_in_bytes: 10, expired: false, expires_at: "e", created_at: "c" }]);
+  });
+});
+
+describe("GET /runs/:id composite ETag", () => {
+  const PARTS = [RUN, `${RUN}/jobs?per_page=100&filter=latest`, `${RUN}/artifacts?per_page=100`];
+  const BODIES = [{ id: 9 }, { jobs: [] }, { artifacts: [] }];
+  /** Each part has a current upstream ETag (null: none); a matching If-None-Match gets 304. `fail` replaces single parts. */
+  const mock = (tags: (string | null)[], fail: Record<number, () => Response> = {}) =>
+    mockGitHub(Object.fromEntries(PARTS.map((u, i) => [`GET ${u}`, (r: Request) => {
+      if (fail[i]) return fail[i]();
+      const etag = tags[i];
+      if (!etag) return Response.json(BODIES[i]);
+      return r.headers.get("if-none-match") === etag ? new Response(null, { status: 304, headers: { etag } }) : Response.json(BODIES[i], { headers: { etag } });
+    }])));
+  const run = (inm?: string) => get("/api/r/octo/repo/runs/9", { headers: inm ? { "If-None-Match": inm } : {} });
+  const sent = (calls: Request[]) => calls.map((r) => [r.url, r.headers.get("if-none-match")]);
+  const TAGS = ['"r1"', '"j1"', '"a1"'];
+
+  it("answers 304 with the same composite when every part is unchanged", async () => {
+    mock(TAGS);
+    const first = await run();
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("etag")!;
+    expect(decodeEtag(etag, 3)).toEqual(TAGS);
+
+    const calls = mock(TAGS);
+    const r = await run(etag);
+    expect(r.status).toBe(304);
+    expect(r.headers.get("etag")).toBe(etag);
+    expect(sent(calls)).toEqual(PARTS.map((u, i) => [u, TAGS[i]]));
+  });
+
+  it("answers 200 with a new composite when one part changed, refetching only the unchanged parts", async () => {
+    const calls = mock(['"r1"', '"j2"', '"a1"']);
+    const r = await run(encodeEtag(TAGS));
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ run: { id: 9 }, jobs: [], artifacts: [] });
+    expect(decodeEtag(r.headers.get("etag")!, 3)).toEqual(['"r1"', '"j2"', '"a1"']);
+    expect(sent(calls).slice(3)).toEqual([[PARTS[0], null], [PARTS[2], null]]);
+  });
+
+  it("maps an upstream 404 without refetching the unchanged parts", async () => {
+    const calls = mock(TAGS, { 1: () => Response.json({ message: "Not Found" }, { status: 404 }) });
+    const r = await run(encodeEtag(TAGS));
+    expect(r.status).toBe(404);
+    expect(await r.json()).toEqual({ error: "github", status: 404, message: "Not Found" });
+    expect(calls).toHaveLength(3);
+  });
+
+  it("maps a rate-limited part to 429 with Retry-After", async () => {
+    const calls = mock(TAGS, { 1: () => Response.json({ message: "secondary rate limit" }, { status: 403, headers: { "retry-after": "30" } }) });
+    const r = await run(encodeEtag(TAGS));
+    expect(r.status).toBe(429);
+    expect(r.headers.get("retry-after")).toBe("30");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("answers 200 without an ETag when a part has no upstream ETag", async () => {
+    mock(['"r1"', null, '"a1"']);
+    const r = await run();
+    expect(r.status).toBe(200);
+    expect(r.headers.get("etag")).toBeNull();
+  });
+
+  it("treats a garbage If-None-Match as none", async () => {
+    const calls = mock(TAGS);
+    for (const inm of ['"junk"', `"${btoa(JSON.stringify(['"a\nb"', '"x"', '"y"']))}"`]) expect((await run(inm)).status).toBe(200);
+    expect(calls.every((r) => !r.headers.has("if-none-match"))).toBe(true);
   });
 });
 
