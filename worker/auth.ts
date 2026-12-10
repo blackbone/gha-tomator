@@ -57,14 +57,15 @@ export const auth = new Hono<HonoEnv>()
     const fail = (e: SignInError) => c.redirect(signInErrorUrl(e, o?.back));
     const check = callbackCheck(c.req.query(), o);
     if (check === "restart") return c.redirect("/auth/login");
-    if (check || !o) return fail(check ?? "state");
-    const t = await exchangeCode(c.env, c.req.query("code")!, o.verifier, redirectUri(c.req.url));
+    if (check) return fail(check);
+    // callbackCheck returned null, so the saved state matched and `o` is set.
+    const t = await exchangeCode(c.env, c.req.query("code")!, o!.verifier, redirectUri(c.req.url));
     if (!t) return fail("exchange");
     const me = await fetchUser(t.tok);
     if (!me) return fail("user");
     const s: Session = { tok: t.tok, exp: Math.floor(Date.now() / 1000) + t.ttl, uid: me.id, login: me.login };
     await setSealed(c, "s", s, t.ttl - 60);
-    return c.redirect(safeBack(o.back));
+    return c.redirect(safeBack(o!.back));
   })
   .post("/logout", csrf, async (c) => {
     const s = await getSealed<Session>(c, "s");

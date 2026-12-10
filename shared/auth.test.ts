@@ -3,7 +3,7 @@ import { safeBack, signInErrorUrl } from "./auth";
 
 describe("safeBack", () => {
   it("keeps same-origin paths", () => expect(safeBack("/o/r/actions?x=1")).toBe("/o/r/actions?x=1"));
-  it.each([undefined, null, "", "https://evil.test", "//evil.test", "/\\evil.test", "o/r"])("falls back to / for %s", (b) => expect(safeBack(b)).toBe("/"));
+  it.each([undefined, null, "", "https://evil.test", "//evil.test", "/\\evil.test", "/\t/evil.test", "/\n/evil.test", "/x\x7f", "o/r"])("falls back to / for %s", (b) => expect(safeBack(b)).toBe("/"));
 });
 
 describe("signInErrorUrl", () => {
