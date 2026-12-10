@@ -279,17 +279,44 @@ describe("Publish screen", () => {
     expect(screen.queryByText("Resolve the rebase conflicts first")).toBeNull();
   });
 
-  it("disables Back to graph while a write runs", async () => {
+  const openRouted = async () => {
+    const router = show("/acme/app/editor/publish");
+    await screen.findByText("Publish to ci");
+    await vi.waitFor(() => expect(screen.getAllByText(": passed")).toHaveLength(4));
+    return router;
+  };
+
+  it("blocks leaving the screen (link and history) while a write runs", async () => {
     let finish!: (v: unknown) => void;
     publish.mockReturnValue(new Promise((r) => (finish = r)));
-    await open();
+    const router = await openRouted();
     fireEvent.click(write());
     const back = screen.getByText("← Back to graph");
     expect(back.getAttribute("aria-disabled")).toBe("true");
     expect(back.className).toContain("pointer-events-none");
+    await act(() => router.navigate("/acme/app/editor"));
+    expect(router.state.location.pathname).toBe("/acme/app/editor/publish");
     fresh = at(NEW, EDITED);
     await act(async () => finish({ mode: "commit", oid: NEW, url: "https://github.com/acme/app/commit/e90b3d2" }));
     await vi.waitFor(() => expect(screen.getByText("← Back to graph").getAttribute("aria-disabled")).toBeNull());
+    await act(() => router.navigate("/acme/app/editor"));
+    expect(router.state.location.pathname).toBe("/acme/app/editor");
+  });
+
+  it("blocks leaving the screen while a rebase runs", async () => {
+    const { ApiError } = await import("@/api/client");
+    publish.mockRejectedValue(new ApiError(409, { error: "stale", head: NEW }));
+    const router = await openRouted();
+    fireEvent.click(write());
+    const rebaseBtn = await screen.findByRole("button", { name: "Rebase edits onto e90b3d2" });
+    let finish!: (t: CiTree) => void;
+    m.api.mockImplementation(() => new Promise((r) => (finish = r)));
+    fireEvent.click(rebaseBtn);
+    await act(() => router.navigate("/acme/app/editor"));
+    expect(router.state.location.pathname).toBe("/acme/app/editor/publish");
+    await act(async () => finish(at(NEW)));
+    await vi.waitFor(() => expect(m.store!.getState().tree!.baseHead).toBe(NEW));
+    expect(m.store!.getState().texts[B]).toBe(EDITED);
   });
 
   it("drops the written edits even when reloading ci-tree fails", async () => {

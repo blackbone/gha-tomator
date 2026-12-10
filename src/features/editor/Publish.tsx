@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useBlocker } from "react-router";
 import type { CiTree, PublishBody, PublishResult } from "@shared/schemas";
 import { api, ApiError } from "@/api/client";
 import { ErrorText } from "@/components/ErrorText";
@@ -47,6 +47,11 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
   const unresolved = conflicts.filter((c) => texts[fileKey({ branch: CI, path: c.path })] === c.text);
   const [busy, setBusy] = useState<"write" | "rebase" | "reload" | null>(null);
   const [error, setError] = useState<unknown>(null);
+  // stay here while Write/Rebase/Reload runs (links and browser back): their result replaces the store texts, edits made on the graph meanwhile would be lost
+  const blocker = useBlocker(!!busy);
+  useEffect(() => {
+    if (blocker.state === "blocked") blocker.reset();
+  }, [blocker]);
 
   const fetchTree = () => api<CiTree>(`${base}/ci-tree`);
   const fileAt = (path: string, ref: string) =>
@@ -68,14 +73,12 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
     run("write", async () => {
       setOutcome(null);
       setConflicts([]);
-      const sent = store.getState().texts;
       const o = await api<PublishResult>(`${base}/publish`, { method: "POST", body: publishBody(changed, baseHead, mode, message) }).then(
         (result) => outcomeOf({ result }),
         (error) => outcomeOf({ error }),
       );
       setOutcome(o);
-      // edits made meanwhile (screen left by browser back) are newer than what was written: keep them
-      if (o.kind !== "done" || store.getState().texts !== sent) return;
+      if (o.kind !== "done") return;
       // drop the written edits first: a failed reload must not leave them to be published twice
       store.reset(store.getState().tree!);
       store.reset(await fetchTree());
@@ -83,14 +86,12 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
 
   const rebaseEdits = () =>
     run("rebase", async () => {
-      const sent = store.getState().texts;
       const fresh = await fetchTree();
       if (!fresh.baseHead) throw new Error(`Branch ${CI} no longer exists.`);
       const from = store.editBase();
       // restored edits were made on an older ci: rebase them from the files as they were there, not from the current ones
       const files = from && from !== baseHead ? await Promise.all(changed.map(async (f) => (f.path === LAYOUT_PATH ? f : { ...f, before: await fileAt(f.path, from) }))) : changed;
       const r = rebaseAll(files, fresh);
-      if (store.getState().texts !== sent) throw new Error("Edits changed during the rebase; rebase again.");
       store.rebase(r.tree, r.texts);
       setConflicts(r.conflicts.map((c) => ({ ...c, text: r.texts[fileKey({ branch: CI, path: c.path })]! })));
       setOutcome(null);
