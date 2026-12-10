@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate } from "react-router";
 import { api, errorText, repoPath } from "@/api/client";
@@ -107,6 +107,7 @@ export function Repos() {
   const [filter, setFilter] = useState("");
   const q = useInstallations();
   const qc = useQueryClient();
+  const checking = useIsFetching({ queryKey: ["inst-repos"] }) > 0 || q.isFetching;
   const insts = useMemo(() => orderInstallations(q.data?.installations ?? [], me.login), [q.data, me.login]);
   // org ids the installations list hid or flagged until the token is SAML-authorized
   const ssoOrgs = useMemo(() => new Set((q.data as { sso_partial?: string[] } | undefined)?.sso_partial), [q.data]);
@@ -131,7 +132,7 @@ export function Repos() {
           <a href={installUrl(me.appSlug)} target="_blank" rel="noreferrer">install the App ↗</a> on it, or a member can request it there. Orgs that restrict GitHub App access must also approve it.
         </span>
         {/* repo lists are cached too: reset (not invalidate) so only page 1 reloads; search fetches the rest on demand */}
-        <Button onClick={() => { q.refetch(); qc.resetQueries({ queryKey: ["inst-repos"] }); }} disabled={q.isFetching}>{q.isFetching ? "Checking…" : "Check again"}</Button>
+        <Button onClick={() => { q.refetch(); qc.resetQueries({ queryKey: ["inst-repos"] }); }} disabled={checking}>{checking ? "Checking…" : "Check again"}</Button>
       </div>
       <span className="text-xs text-fg-subtle">Only repos where the App is installed and you have access are listed. Read-only repos show workflows and runs, without Run or Publish.</span>
     </Page>
