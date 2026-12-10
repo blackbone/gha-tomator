@@ -1,14 +1,15 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate } from "react-router";
 import { api, errorText, repoPath } from "@/api/client";
 import type { Installation, Perms, RepoItem, Run } from "@/api/types";
 import { Page } from "@/components/Layout";
-import { Alert, Input, Pill } from "@/components/ui";
+import { Alert, Button, Input, Pill } from "@/components/ui";
 import { StatusText } from "@/components/status";
 import { useMe } from "@/features/auth/auth";
 import { installUrl, useInstallations } from "@/features/auth/Install";
 import { ago } from "@/lib/utils";
+import { orderInstallations, orderRepos } from "./order";
 import { orgSsoUrl } from "@/api/sso";
 import { ErrorText, ssoUrlOf } from "@/components/ErrorText";
 
@@ -53,7 +54,7 @@ function Group({ inst, me, filter, slug, ssoHidden }: { inst: Installation; me: 
   useEffect(() => {
     if (wantAll && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage();
   }, [wantAll, q.hasNextPage, q.isFetchingNextPage, q]);
-  const repos = useMemo(() => (q.data?.pages.flatMap((p) => p.repos) ?? []).sort((a, b) => Date.parse(b.pushed_at) - Date.parse(a.pushed_at)), [q.data]);
+  const repos = useMemo(() => orderRepos(q.data?.pages.flatMap((p) => p.repos) ?? []), [q.data]);
   const f = filter.toLowerCase();
   const shown = filter ? repos.filter((r) => r.full_name.toLowerCase().includes(f)) : all ? repos : repos.slice(0, PREVIEW);
   const total = q.data?.pages[0]?.total ?? 0;
@@ -76,7 +77,7 @@ function Group({ inst, me, filter, slug, ssoHidden }: { inst: Installation; me: 
       {q.isError && !ssoUrl && <div className="p-3"><Alert>{errorText(q.error)}</Alert></div>}
       {q.isPending && <div className="px-4 py-3 border-t border-border-soft text-fg-muted text-[13px]">Loading…</div>}
       {shown.map((r) => (
-        <Link key={r.id} to={`/${r.owner}/${r.name}/actions`} className="flex flex-wrap gap-4 items-center px-4 py-3 border-t border-border-soft text-fg hover:bg-panel hover:no-underline">
+        <Link key={r.id} to={`/${r.owner}/${r.name}/actions`} className={`flex flex-wrap gap-4 items-center px-4 py-3 border-t border-border-soft text-fg hover:bg-panel hover:no-underline ${r.archived ? "opacity-60" : ""}`}>
           <span className="mono text-[13px] flex-[1_1_220px]">
             {r.name}
             {r.private && <span className="text-fg-subtle"> · private</span>}
@@ -105,10 +106,10 @@ export function Repos() {
   const me = useMe().data!;
   const [filter, setFilter] = useState("");
   const q = useInstallations();
-  const insts = useMemo(
-    () => [...(q.data?.installations ?? [])].sort((a, b) => (a.account.login === me.login ? -1 : b.account.login === me.login ? 1 : a.account.login.localeCompare(b.account.login))),
-    [q.data, me.login],
-  );
+  const qc = useQueryClient();
+  // only lists without data (what resetQueries leaves), not search/"Show all" page loads or focus refetches
+  const checking = useIsFetching({ queryKey: ["inst-repos"], predicate: (x) => x.state.data === undefined }) > 0 || q.isFetching;
+  const insts = useMemo(() => orderInstallations(q.data?.installations ?? [], me.login), [q.data, me.login]);
   // org ids the installations list hid or flagged until the token is SAML-authorized
   const ssoOrgs = useMemo(() => new Set((q.data as { sso_partial?: string[] } | undefined)?.sso_partial), [q.data]);
 
@@ -126,6 +127,14 @@ export function Repos() {
       {q.isError && <Alert><ErrorText error={q.error} /></Alert>}
       {[...ssoOrgs].some((id) => !insts.some((i) => String(i.account.id) === id)) && <Alert kind="warn">Some organizations are hidden until you authorize your token for their SAML SSO on GitHub.</Alert>}
       {insts.map((i) => <Group key={i.id} inst={i} me={me.login} filter={filter.trim()} slug={me.appSlug} ssoHidden={ssoOrgs.has(String(i.account.id))} />)}
+      <div className="border border-border rounded-lg px-4 py-3 flex flex-wrap items-center gap-3 text-[13px] text-fg-muted">
+        <span className="flex-[1_1_320px]">
+          <span className="text-fg font-medium">Don't see an organization?</span> An org owner must{" "}
+          <a href={installUrl(me.appSlug)} target="_blank" rel="noreferrer">install the App ↗</a> on it, or a member can request it there. Orgs that restrict GitHub App access must also approve it.
+        </span>
+        {/* repo lists are cached too: reset (not invalidate) so only page 1 reloads; search fetches the rest on demand */}
+        <Button onClick={() => { q.refetch(); qc.resetQueries({ queryKey: ["inst-repos"] }); }} disabled={checking}>{checking ? "Checking…" : "Check again"}</Button>
+      </div>
       <span className="text-xs text-fg-subtle">Only repos where the App is installed and you have access are listed. Read-only repos show workflows and runs, without Run or Publish.</span>
     </Page>
   );
