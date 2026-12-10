@@ -69,3 +69,14 @@ jobs:
     expect(issues).toEqual(validateWorkflow("f.yml", "on: [\n"));
   });
 });
+
+describe("validateWorkflow", () => {
+  it("reports missing on:, missing runs-on/uses and unknown needs", () => {
+    const t = "jobs:\n  a:\n    steps: [{run: echo}]\n  b:\n    runs-on: x\n    needs: zz\n    steps: [{run: echo}]\n";
+    expect(validateWorkflow("f.yml", t)).toEqual([
+      { path: "f.yml", message: "missing on:" },
+      { path: "f.yml", job: "a", message: "job a: needs runs-on or uses" },
+      { path: "f.yml", job: "b", message: "job b: needs unknown job zz" },
+    ]);
+  });
+});

@@ -62,6 +62,7 @@ export async function validateWorkflowFull(path: string, text: string): Promise<
   const { parseWorkflow: parseSchema, NoOperationTraceWriter } = await import("@actions/workflow-parser");
   const { context } = parseSchema({ name: path, content: text }, new NoOperationTraceWriter());
   // The schema already reports a missing `on:` and runs-on/uses, so the cheap duplicates are left out.
+  // shortcut: schema issues carry a line but no job id (JobInfo has no ranges), add job ranges when the graph must highlight them.
   const schema = context.errors.getErrors().map((e): Issue => ({ path, message: e.rawMessage, line: e.range?.start.line }));
   return [...schema, ...graphIssues(path, p.jobs)];
 }
