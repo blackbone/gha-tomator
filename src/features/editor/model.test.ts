@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CiFile } from "@shared/schemas";
-import { buildGraph, type GroupNodeData, type JobNodeData, type Layout } from "./model";
+import { buildGraph, fileLayout, type GroupNodeData, type JobNodeData, type Layout } from "./model";
 
 const BUILD = `on: workflow_call
 jobs:
@@ -65,5 +65,13 @@ describe("buildGraph", () => {
     expect(d.jobs).toBe(0);
     expect(g.nodes.some((n) => n.parentId === B)).toBe(false);
     expect(node(g, `${E}#call`)).toBeDefined();
+  });
+
+  it("re-uses the parse and auto layout of an unchanged file when only positions move", () => {
+    const a = graph();
+    const b = graph(files(), { v: 1, groups: {}, nodes: { [`${B}#test`]: { x: 1, y: 2 } } });
+    expect((node(b, `${B}#lint`).data as JobNodeData).job).toBe((node(a, `${B}#lint`).data as JobNodeData).job);
+    expect(fileLayout(BUILD)).toBe(fileLayout(BUILD));
+    expect(fileLayout(BUILD + "\n")).not.toBe(fileLayout(BUILD));
   });
 });
