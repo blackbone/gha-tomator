@@ -86,8 +86,11 @@ export const ci = new Hono<HonoEnv>()
     const body = p.data;
     const denied = body.files.find((f) => !PATH_OK.test(f.path));
     if (denied) return c.json({ error: "path not allowed", message: `${denied.path}: only .github/workflows/*.yml and .github/ci-graph.json in ${CI}` }, 400);
-    const err = (await Promise.all(body.files.map((f) => (f.content === null ? null : serverValidate(f.path, f.content))))).find(Boolean);
-    if (err) return c.json({ error: "invalid", message: err }, 422);
+    // Sequential with early exit: schema parsing is sync CPU work, so parallelism buys nothing and a bad first file stops the rest.
+    for (const f of body.files) {
+      const err = f.content === null ? null : await serverValidate(f.path, f.content);
+      if (err) return c.json({ error: "invalid", message: err }, 422);
+    }
     const login = c.get("session").login;
     try {
       if (body.mode === "commit") {
