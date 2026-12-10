@@ -28,7 +28,12 @@ export function serverValidate(path: string, text: string): string | null {
   }
   const doc = parseDocument(text);
   if (doc.errors.length) return `${path}: ${doc.errors[0]!.message.split("\n")[0]}`;
-  const jobs = (doc.toJSON() as any)?.jobs;
+  let jobs: any;
+  try {
+    jobs = (doc.toJSON() as any)?.jobs;
+  } catch (e) {
+    return `${path}: ${(e as Error).message}`; // e.g. "Excessive alias count" (alias-bomb guard in yaml)
+  }
   if (!jobs || typeof jobs !== "object" || Array.isArray(jobs)) return `${path}: no jobs`;
   const deps = new Map<string, string[]>(Object.entries<any>(jobs).map(([id, j]) => [id, j?.needs == null ? [] : ([] as string[]).concat(j.needs).map(String)]));
   for (const [id, ns] of deps) for (const n of ns) if (!deps.has(n)) return `${path}: job ${id} needs unknown ${n}`;

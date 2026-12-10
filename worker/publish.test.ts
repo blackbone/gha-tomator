@@ -37,6 +37,10 @@ describe("serverValidate", () => {
     expect(serverValidate(P, "on: push\n")).toMatch(/no jobs/);
     expect(serverValidate(P, "jobs:\n  - a\n")).toMatch(/no jobs/);
   });
+  it("rejects alias bombs instead of throwing", () => {
+    const yaml = `x: &a [1, 2]\ny: [${Array(120).fill("*a").join(", ")}]\njobs:\n  a: {}\n`;
+    expect(serverValidate(P, yaml)).toMatch(/alias/i);
+  });
   it("checks JSON for the layout file", () => {
     expect(serverValidate(".github/ci-graph.json", '{"a":1}')).toBeNull();
     expect(serverValidate(".github/ci-graph.json", "{bad")).toMatch(/invalid JSON/);
