@@ -34,7 +34,7 @@ export const ci = new Hono<HonoEnv>()
     const d = await graphql<any>(
       c,
       `query($o:String!,$r:String!){repository(owner:$o,name:$r){
-        defaultBranchRef{name target{oid} }
+        defaultBranchRef{name}
         ciRef: ref(qualifiedName:"refs/heads/${CI}"){target{oid}}
         ci: object(expression:"${CI}:.github/workflows"){${treeFrag}}
         layout: object(expression:"${CI}:.github/ci-graph.json"){${blobFrag}}
