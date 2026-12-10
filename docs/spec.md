@@ -5,15 +5,14 @@ GitHub limits checked against the docs on 2026-12-10 (see §11).
 
 ## 1. Goal and scope
 
-A stateless web panel with three sections:
+A stateless web panel with two sections:
 
-1. **Checks**: statuses by branch and SHA.
-2. **Builds**: manual workflow runs with parameters, plus a run card.
-3. **CI editor**: a graph of jobs across all workflow files (`ci` and the entry points in `master`/`release`). Edit `needs` by drawing arrows, add and delete jobs, publish as a commit or a PR to `ci`.
+1. **Actions**: runs per workflow file, like GitHub's Actions tab. Workflows with `workflow_dispatch` get an input form. Plus a run card.
+2. **CI editor**: a graph of jobs across all workflow files (`ci` and the entry points in `master`/`release`). Edit `needs` by drawing arrows, add and delete jobs, publish as a commit or a PR to `ci`.
 
 GitHub stores the configs, runs the jobs, and stores runs, logs and artifacts. The panel has no DB, queues, runners or storage. Every action uses the current user's GitHub App user access token. There is no shared privileged token (PAT, installation token).
 
-Out of scope: streaming console logs (logs open via GitHub links), webhooks/SSE (only if polling stops keeping up), GHES, PRs from forks, editing product branches, reproducing past runs. Screen mockup: [Githubkins — main screens](https://claude.ai/artifact/5xuo5bALhbwCArJp3yLh6S).
+Out of scope: streaming console logs (logs open via GitHub links), webhooks/SSE (only if polling stops keeping up), GHES, PRs from forks, editing product branches, reproducing past runs. UI reference: [docs/ui/](ui/README.md) (copy of the [live mockup](https://claude.ai/artifact/5xuo5bALhbwCArJp3yLh6S)). The mockup is the reference for layout and copy; this spec wins on behavior.
 
 ## 2. References: what we take and what we don't
 
@@ -189,8 +188,6 @@ Check runs for jobs from a reusable workflow are named `<caller job> / <called j
 | Contents | write | read YAML from any ref; commit and create branches in `ci` |
 | Workflows | write | any write to `.github/workflows/*` |
 | Actions | write | read: runs, jobs, artifacts; write: dispatch |
-| Checks | read | check runs/suites by SHA |
-| Commit statuses | read | legacy statuses by SHA |
 | Pull requests | write | PRs to `ci` |
 
 App webhooks are off.
@@ -199,7 +196,7 @@ App webhooks are off.
 
 | Action | User role in repo | App permissions | Checked by |
 |---|---|---|---|
-| View repo, checks, runs, artifacts | read | Metadata, Actions:r, Checks:r, Statuses:r | GitHub |
+| View repo, runs, artifacts | read | Metadata, Actions:r | GitHub |
 | Manual run (dispatch) | write | Actions:w | GitHub |
 | Commit to `ci` | write + allowed by `ci` branch rules | Contents:w, Workflows:w | GitHub + server (ref/path) |
 | PR to `ci` | write (branch in the same repo) | Contents:w, Workflows:w, PR:w | GitHub + server |
@@ -208,7 +205,23 @@ The UI hides or disables buttons based on the repo `permissions` from the API, w
 
 ## 6. Sections and UI flows
 
-General: dark theme by default, light theme toggle. Dense tables, monospace SHAs, color only for statuses. Runs, checks and dispatch work on a phone. The editor is optimized for desktop.
+General: dark theme by default, light theme toggle. Dense tables, monospace SHAs, color only for statuses. Run list, run card and dispatch work on a phone. The editor is optimized for desktop.
+
+### Routes and transitions
+
+| Screen | Route | Goes to |
+|---|---|---|
+| Landing | `/` | GitHub authorize → `/auth/callback` |
+| Auth callback | `/auth/callback` | Repositories (has installations), App not installed (none), Sign-in error (denied / bad state) |
+| Sign-in error | `/?error=…` | Landing / sign in again |
+| App not installed | `/install` | GitHub App install page → back → Repositories |
+| Repositories | `/repos` | Actions of the picked repo |
+| Actions | `/:o/:r/actions/:workflow?` | Run card (open run, or after dispatch) |
+| Run card | `/:o/:r/runs/:id` | Actions, GitHub logs/artifacts |
+| CI editor | `/:o/:r/editor` | Publish |
+| Publish | `/:o/:r/editor/publish` | CI editor (stale / back), PR on GitHub |
+
+Header on repo screens: logo → Landing, repo switcher → Repositories, tabs Actions / CI editor, theme toggle, user menu with sign out. From any screen: 401 or expired session → Landing, then back to the same URL after sign-in.
 
 ### 6.0 Sign-in and repo picker
 
@@ -216,21 +229,22 @@ General: dark theme by default, light theme toggle. Dense tables, monospace SHAs
 2. Signed in, no installations → "App not installed" screen with an install link and a "Check again" button.
 3. Installations exist → repos grouped by installation account: the user's personal account first, then organizations alphabetically. Each group shows its first repos with "Show all" (paginated per installation). Search filters across all groups. Links like `/:owner/:repo/...`. Your access level comes with the list. The "last run" column is loaded lazily only for rows on screen (one `runs?per_page=1` request per repo), cached in memory, not polled.
 
-### 6.1 Checks
+### 6.1 Actions
 
-- Input: branch (selector) or SHA (field). A branch resolves to its HEAD SHA, shown explicitly.
-- Table: check runs and commit statuses for the SHA, grouped by suite/workflow. Columns: status, name, duration, GitHub link.
-- List of workflow runs with `head_sha` = SHA.
-- Auto-refresh (see tech plan §7), last refresh time, stale data marker.
+One screen, no split between "checks" and "builds": GitHub itself makes no such distinction (every Actions job becomes a check run on its commit, whatever the trigger).
 
-### 6.2 Builds
-
-1. List of workflows with `workflow_dispatch` (from the default branch).
-2. Pick a workflow → pick a branch (default by default) → the form is built from `on.workflow_dispatch.inputs` of the file **on the selected branch**. Supports `string`, `boolean`, `choice`, `number`, `environment`. Required, default, description.
-3. "Run" → POST dispatch → the response has `workflow_run_id` → navigate to `/:owner/:repo/runs/:id`.
-4. Run card: status, run name (`display_title`, carries the inputs), product branch/SHA, CI SHA, build result from `result.json` (§3.1, shown after the run completes), jobs with statuses and steps, artifacts (name, size, expiry, link), GitHub log link. While the run is active, refresh every 5–10 s.
+1. Left: list of workflows from the default branch (`GET actions/workflows`), "All workflows" on top. Each item shows file name and trigger badges parsed from its YAML.
+2. Right: runs of the selected workflow, newest first, paginated. Columns: status, run name (`display_title`, carries the inputs) with `#run_number`, event, branch · SHA, CI SHA, actor, started, duration. Filters: branch, event, status, commit SHA (`head_sha`).
+3. If the workflow has `workflow_dispatch`: a "Run workflow" form above the list. Branch picker (default branch by default); the form is built from `on.workflow_dispatch.inputs` of the file **on the selected branch**. Supports `string`, `boolean`, `choice`, `number`, `environment`. Required, default, description. Hidden without write access.
+4. "Run" → POST dispatch → the response has `workflow_run_id` → navigate to `/:owner/:repo/runs/:id`.
 5. Unknown POST outcome (timeout, network drop): no auto-retry. Message "Unknown whether the run was created" with a link to the workflow's run list. Retry only via an explicit button.
-6. Without write: "Run" is disabled with an explanation.
+6. Auto-refresh (tech plan §7), last refresh time, stale data marker.
+
+### 6.2 Run card
+
+Status, run name, product branch/SHA, CI SHA, build result from `result.json` (§3.1, after completion), jobs with statuses and steps (each job is also a check run on the commit, named `<caller job> / <called job>` for reusable workflows), artifacts (name, size, expiry, link), GitHub log links. While the run is active, refresh every 5–10 s.
+
+External check apps (codeql etc.) and legacy commit statuses are not shown: they aren't Actions runs.
 
 ### 6.3 CI editor
 

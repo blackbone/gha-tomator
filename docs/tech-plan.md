@@ -53,9 +53,8 @@ Browser ── same origin ──► Cloudflare Worker (single deploy)
     features/
       auth/                  # sign-in, "App not installed" screen
       repos/                 # repo picker
-      checks/                # Checks by branch/SHA
-      runs/                  # run list, run card
-      dispatch/              # form from inputs
+      actions/               # workflow list, run list, dispatch form
+      runs/                  # run card
       editor/                # canvas, properties panel, YAML, diff, publish
     lib/
       yaml/                  # parse.ts patch.ts graph.ts validate.ts cycles.ts
@@ -68,7 +67,7 @@ Browser ── same origin ──► Cloudflare Worker (single deploy)
     gh.ts                    # per-request Octokit factory, error mapping, Retry-After
     guard.ts                 # CSRF, rate limit, ref/path checks
     routes/
-      repos.ts checks.ts runs.ts dispatch.ts files.ts publish.ts
+      repos.ts runs.ts dispatch.ts files.ts publish.ts
   shared/
     schemas.ts               # Zod: API inputs and response shapes
   e2e/                       # Playwright
@@ -86,7 +85,6 @@ All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:o
 | `GET /api/installations/:id/repos?page=` | `GET /user/installations/{id}/repositories` | includes `permissions` |
 | `GET /api/r/:o/:r/branches?q=` | `GET /repos/{o}/{r}/branches` | |
 | `GET /api/r/:o/:r/commit/:ref` | `GET /repos/{o}/{r}/commits/{ref}` | ref → SHA |
-| `GET /api/r/:o/:r/checks/:sha` | `.../commits/{sha}/check-runs`, `.../status` | ETag |
 | `GET /api/r/:o/:r/runs?head_sha=&workflow=&branch=` | `GET /repos/{o}/{r}/actions/runs` | ETag |
 | `GET /api/r/:o/:r/runs/:id` | `.../actions/runs/{id}` + `/jobs` + `/artifacts` | one response, ETag per part |
 | `GET /api/r/:o/:r/runs/:id/result` | `.../runs/{id}/artifacts?name=result` → `.../artifacts/{aid}/zip` (redirect) | Worker unzips (fflate), returns `result.json` (≤ 64 KB). Cache-able per run once completed, still `private`. |
@@ -132,8 +130,6 @@ ETag: the client keeps ETags per query key in memory and sends `If-None-Match`. 
 | Contents | write | file (read), publish (write), refs for PR |
 | Workflows | write | publish of any `.github/workflows/*` |
 | Actions | write | runs, workflows (read), dispatch (write) |
-| Checks | read | checks |
-| Commit statuses | read | checks |
 | Pull requests | write | publish in PR mode |
 
 | Action | Minimum user role | GitHub refusal when missing |
@@ -152,7 +148,7 @@ TanStack Query, no WebSocket, no server state.
 | Data | Interval | Condition |
 |---|---|---|
 | Open run in `queued`/`in_progress` (+ jobs) | 5–10 s, jitter | stop after `completed` |
-| Run list, checks by SHA | 20–30 s | screen visible |
+| Run list | 20–30 s | screen visible |
 | Build result (`result.json`) | once, after the run is `completed` | |
 | Repo list "last run" | once per visible row | no polling |
 | Completed run | none | |
@@ -213,8 +209,8 @@ Why not the Contents API `PUT`: it only checks the file's blob SHA, not the bran
 | P0 | Spike §8.3, Vite + Worker + Hono skeleton, theme | all T-checks recorded |
 | P1 | Sign-in: login/callback/logout, session, CSRF, rate limit | sign-in/out works, 401 → sign in again |
 | P2 | Repo picker, "App not installed" screen | pagination, deep links |
-| P3 | Checks by branch/SHA, run list, run card, polling | status changes visible without reload |
-| P4 | Dispatch: form from inputs on the selected branch, jump via `workflow_run_id` | two parallel runs open their own run |
+| P3 | Actions: workflow list, run list with filters, run card, polling | status changes visible without reload |
+| P4 | Dispatch form for `workflow_dispatch` workflows, jump via `workflow_run_id` | two parallel runs open their own run |
 | P5 | Editor: graph of all files, `needs` via arrows, add/delete jobs, properties panel, YAML tab, pinned layout, validation, diff | spec A1–A3, A10, A11 pass on fixtures |
 | P6 | Publish: multi-file commit/PR, stale/protected | spec A4, A7 |
 
