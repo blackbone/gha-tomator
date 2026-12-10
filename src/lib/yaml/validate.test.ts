@@ -91,6 +91,11 @@ describe("cycleMessage", () => {
     const c = cycleIfConnect(jobs, "package", "prepare")!;
     expect(cycleMessage("package", "prepare", c)).toBe("Edge package → prepare rejected: cycle prepare → compile → package → prepare");
   });
+  it("ignores a cycle already in the file that the new edge is not part of", () => {
+    const withCycle = [...jobs, { id: "x", needs: ["y"] }, { id: "y", needs: ["x"] }];
+    expect(cycleIfConnect(withCycle, "prepare", "package")).toBeNull();
+    expect(cycleIfConnect(withCycle, "package", "prepare")).toEqual(["prepare", "package", "compile", "prepare"]);
+  });
   it("rotates whatever start findCycle picked", () => {
     expect(cycleMessage("b", "a", ["b", "a", "b"])).toBe("Edge b → a rejected: cycle a → b → a");
     expect(cycleMessage("c", "a", ["b", "a", "c", "b"])).toBe("Edge c → a rejected: cycle a → b → c → a");

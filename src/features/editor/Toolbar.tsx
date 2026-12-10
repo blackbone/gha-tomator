@@ -6,9 +6,11 @@ import { JOB_ID } from "@/lib/yaml/workflow";
 import { CI, fileKey, nodeId, NH, NW, splitNode } from "./model";
 import { useEditor, type EditorStore } from "./store";
 
-/** Delete a job after confirmation; the store reports a `PatchError` (e.g. referenced outputs) in `error`. */
-export function confirmDeleteJob(store: EditorStore, id: string) {
-  if (window.confirm(`Delete job ${splitNode(id).job}? Its id is also removed from needs of other jobs.`)) store.deleteJob(id);
+/** Delete jobs after one confirmation; stops at the first `PatchError` (e.g. referenced outputs), which the store keeps in `error`. */
+export function confirmDeleteJobs(store: EditorStore, ids: string[]) {
+  const names = ids.map((id) => splitNode(id).job).join(", ");
+  if (!window.confirm(`Delete ${ids.length === 1 ? "job" : "jobs"} ${names}? Their ids are also removed from needs of other jobs.`)) return;
+  for (const id of ids) if (!store.deleteJob(id).ok) break;
 }
 
 /** "+ Job" inline form and "Delete job" for the selection. Rendered only with push permission. */
@@ -60,7 +62,7 @@ export function Toolbar({ store, files }: { store: EditorStore; files: CiFile[] 
           + Job
         </Button>
       )}
-      <Button size="sm" variant="danger" disabled={!selectedJob} onClick={() => selectedJob && confirmDeleteJob(store, selectedJob)}>
+      <Button size="sm" variant="danger" disabled={!selectedJob} onClick={() => selectedJob && confirmDeleteJobs(store, [selectedJob])}>
         Delete job
       </Button>
     </div>

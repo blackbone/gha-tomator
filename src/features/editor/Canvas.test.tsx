@@ -103,6 +103,17 @@ describe("Canvas", () => {
     expect(store.getState().texts[B]).not.toContain("lint:");
   });
 
+  it("deletes every selected job after one confirmation", async () => {
+    show();
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    await act(async () => void (await flow.props.onBeforeDelete({ nodes: [node(`${B}#lint`), node(`${B}#test`)], edges: [] })));
+    vi.unstubAllGlobals();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("jobs lint, test?"));
+    expect(store.getState().texts[B]).not.toMatch(/lint:|test:/);
+  });
+
   it("maps clicks to the store selection and keeps it across rebuilds", () => {
     show();
     act(() => flow.props.onNodeClick(null, node(`${B}#test`)));

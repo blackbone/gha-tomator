@@ -6,7 +6,7 @@ import "./flow.css";
 import { buildGraph, fileKey, splitNode } from "./model";
 import { edgeTypes, nodeTypes } from "./nodes";
 import { useEditor, type EditorStore } from "./store";
-import { confirmDeleteJob } from "./Toolbar";
+import { confirmDeleteJobs } from "./Toolbar";
 
 const DELETE_KEYS = ["Delete", "Backspace"];
 
@@ -15,8 +15,8 @@ export function Canvas({ store, tree, owner, repo, canWrite }: { store: EditorSt
   const positions = useEditor(store, (s) => s.positions);
   const highlight = useEditor(store, (s) => s.highlight);
   const graph = useMemo(
-    () => buildGraph(tree.files.map((f) => ({ ...f, text: texts[fileKey(f)] ?? f.text })), positions, owner, repo, highlight),
-    [tree, texts, positions, highlight, owner, repo],
+    () => buildGraph(tree.files.map((f) => ({ ...f, text: texts[fileKey(f)] ?? f.text })), positions, owner, repo, highlight, canWrite),
+    [tree, texts, positions, highlight, owner, repo, canWrite],
   );
   // Drag frames stay local; the store only gets the final position, which rebuilds the graph once.
   const [nodes, setNodes] = useState(graph.nodes);
@@ -30,10 +30,10 @@ export function Canvas({ store, tree, owner, repo, canWrite }: { store: EditorSt
   }
 
   // Every deletion (keys, the edge's ×) goes through the store, which patches the YAML and rebuilds the graph:
-  // React Flow never removes elements locally. A selected job wins over its connected edges React Flow adds.
+  // React Flow never removes elements locally. Selected jobs win over their connected edges React Flow adds.
   const onBeforeDelete: OnBeforeDelete = async ({ nodes: ns, edges }) => {
-    const job = ns.find((n) => n.type === "job");
-    if (job) confirmDeleteJob(store, job.id);
+    const jobs = ns.filter((n) => n.type === "job").map((n) => n.id);
+    if (jobs.length) confirmDeleteJobs(store, jobs);
     else for (const e of edges) if (e.type === "needs") store.disconnect(e.source, e.target);
     return false;
   };
