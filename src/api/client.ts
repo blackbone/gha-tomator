@@ -2,6 +2,10 @@ export class ApiError extends Error {
   constructor(public status: number, public body: any, public retryAfter?: number) {
     super(body?.message ?? body?.error ?? `HTTP ${status}`);
   }
+  /** SAML SSO authorize URL when an org blocks the token until it is authorized. */
+  get ssoUrl(): string | undefined {
+    return this.body?.sso_url;
+  }
 }
 
 /** In-memory ETag cache: path → [etag, data]. A 304 returns the cached data. */
@@ -33,6 +37,7 @@ export const repoPath = (o: string, r: string) => `/api/r/${encodeURIComponent(o
 
 export function errorText(e: unknown) {
   if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
+  if (e.ssoUrl) return "This organization requires SAML SSO: authorize your token";
   if (e.status === 401) return "Session expired, sign in again.";
   if (e.status === 404) return "Not found, no access, or the App is not installed on this repo.";
   if (e.status === 403) return `Forbidden: ${e.message}`;

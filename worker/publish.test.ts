@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import { GhError } from "./gh";
+import { b64, buildCiTree, classifyPublishError, type CiTreeRepo, prBranchName, serverValidate, validatePaths } from "./publish";
+import { PublishBody } from "../shared/schemas";
+
+describe("validatePaths", () => {
+  it("allows workflows and the layout file", () => {
+    expect(validatePaths([".github/workflows/ci.yml", ".github/workflows/a-b.c_d.yaml", ".github/ci-graph.json"])).toBeNull();
+  });
+  it.each([".github/workflows/sub/x.yml", ".github/workflows/x.json", "README.md", ".github/workflows/../x.yml", ".github/ci-graph.json.bak", "x/.github/workflows/a.yml"])("rejects %s", (p) => {
+    expect(validatePaths([p])).toMatch(/only/);
+  });
+  it("rejects duplicate paths", () => {
+    expect(validatePaths([".github/workflows/a.yml", ".github/workflows/a.yml"])).toMatch(/duplicate/);
+  });
+});
+
+describe("PublishBody", () => {
+  it("rejects a null baseHead", () => {
+    expect(PublishBody.safeParse({ files: [{ path: ".github/ci-graph.json", content: "{}" }], baseHead: null, mode: "commit", message: "m" }).success).toBe(false);
+  });
+});
+
+describe("serverValidate", () => {
+  const P = ".github/workflows/a.yml";
+  it("accepts a valid DAG", () => {
+    expect(serverValidate(P, "jobs:\n  a: {}\n  b:\n    needs: a\n  c:\n    needs: [a, b]\n")).toBeNull();
+  });
+  it("rejects a cycle", () => {
+    expect(serverValidate(P, "jobs:\n  a:\n    needs: b\n  b:\n    needs: a\n")).toMatch(/cycle/);
+  });
+  it("rejects unknown needs", () => {
+    expect(serverValidate(P, "jobs:\n  a:\n    needs: nope\n")).toMatch(/unknown nope/);
+  });
+  it("rejects bad YAML and missing jobs", () => {
+    expect(serverValidate(P, "jobs: [\n")).toMatch(/^\.github/);
+    expect(serverValidate(P, "on: push\n")).toMatch(/no jobs/);
+    expect(serverValidate(P, "jobs:\n  - a\n")).toMatch(/no jobs/);
+  });
+  it("rejects alias bombs instead of throwing", () => {
+    const yaml = `x: &a [1, 2]\ny: [${Array(120).fill("*a").join(", ")}]\njobs:\n  a: {}\n`;
+    expect(serverValidate(P, yaml)).toMatch(/alias/i);
+  });
+  it("checks JSON for the layout file", () => {
+    expect(serverValidate(".github/ci-graph.json", '{"a":1}')).toBeNull();
+    expect(serverValidate(".github/ci-graph.json", "{bad")).toMatch(/invalid JSON/);
+  });
+});
+
+describe("prBranchName", () => {
+  it("formats ci-edit/<login>-<UTC timestamp>", () => {
+    expect(prBranchName("octo-cat", new Date("2026-12-10T09:08:07.654Z"))).toBe("ci-edit/octo-cat-20261210T090807");
+  });
+});
+
+describe("classifyPublishError", () => {
+  const gql = (type: string | undefined, message: string) => new GhError(422, { message, errors: [{ type, message }] });
+  it.each<[GhError, string]>([
+    [gql(undefined, 'Expected branch to point to "1111111111111111111111111111111111111111" but it did not. Pull and try again.'), "stale"],
+    [gql("STALE_DATA", "something moved"), "stale"],
+    [gql("UNPROCESSABLE", "Repository rule violations found\n\nChanges must be made through a pull request.\n\n"), "protected"],
+    [gql(undefined, "Protected branch update failed for refs/heads/ci."), "protected"],
+    [new GhError(403, { message: "Resource not accessible by integration" }), "forbidden"],
+    [gql("FORBIDDEN", "Resource not accessible by integration"), "forbidden"],
+    [gql(undefined, "refusing to allow a GitHub App to create or update workflow `.github/workflows/a.yml` without `workflows` permission"), "forbidden"],
+    [new GhError(422, { message: "Reference already exists" }), "other"],
+    [new GhError(502, null), "other"],
+  ])("%#", (e, kind) => {
+    expect(classifyPublishError(e)).toBe(kind);
+  });
+});
+
+describe("b64", () => {
+  it("encodes UTF-8", () => {
+    expect(b64("")).toBe("");
+    expect(b64("name: ci")).toBe(btoa("name: ci"));
+    expect(b64("✓ 🚀")).toBe("4pyTIPCfmoA=");
+  });
+  it("handles inputs larger than one chunk", () => {
+    const s = "é".repeat(50_000);
+    expect(new TextDecoder().decode(Uint8Array.from(atob(b64(s)), (ch) => ch.charCodeAt(0)))).toBe(s);
+  });
+});
+
+describe("buildCiTree", () => {
+  const blob = (text: string | null, o: Partial<{ isBinary: boolean; isTruncated: boolean; byteSize: number }> = {}) => ({ oid: "o", text, isBinary: false, isTruncated: false, byteSize: text?.length ?? 0, ...o });
+  const tree = (...names: [string, ReturnType<typeof blob>][]) => ({ entries: names.map(([name, object]) => ({ name, path: `.github/workflows/${name}`, type: "blob", object })) });
+  const repo = (o: Partial<CiTreeRepo>): CiTreeRepo => ({ defaultBranchRef: { name: "master" }, ciRef: null, ci: null, layout: null, release: null, def: null, ...o });
+
+  it("no ci branch: null baseHead, no ci files, missing release ignored", () => {
+    const t = buildCiTree(repo({ def: tree(["a.yml", blob("jobs: {}")]) }));
+    expect(t).toEqual({ baseHead: null, defaultBranch: "master", layout: null, skipped: [], files: [{ branch: "master", path: ".github/workflows/a.yml", text: "jobs: {}", oid: "o" }] });
+  });
+  it("lists a default branch named release or ci once", () => {
+    const rel = buildCiTree(repo({ defaultBranchRef: { name: "release" }, def: tree(["a.yml", blob("x")]), release: tree(["a.yml", blob("x")]) }));
+    expect(rel.files.map((f) => f.branch)).toEqual(["release"]);
+    const ci = buildCiTree(repo({ defaultBranchRef: { name: "ci" }, ciRef: { target: { oid: "h" } }, ci: tree(["a.yml", blob("x")]), def: tree(["a.yml", blob("x")]) }));
+    expect(ci.files.map((f) => f.branch)).toEqual(["ci"]);
+    expect(ci.baseHead).toBe("h");
+  });
+  it("skips binary, truncated, >1 MB blobs and non-yaml entries", () => {
+    const t = buildCiTree(
+      repo({
+        ci: tree(["ok.yml", blob("x")], ["bin.yml", blob(null, { isBinary: true })], ["cut.yaml", blob("x", { isTruncated: true })], ["big.yml", blob("x", { byteSize: 1_000_001 })], ["README.md", blob("x")]),
+        layout: blob("{}", { byteSize: 2_000_000 }),
+      }),
+    );
+    expect(t.files.map((f) => f.path)).toEqual([".github/workflows/ok.yml"]);
+    expect(t.skipped).toEqual(["ci:.github/ci-graph.json", "ci:.github/workflows/bin.yml", "ci:.github/workflows/cut.yaml", "ci:.github/workflows/big.yml"]);
+    expect(t.layout).toBeNull();
+  });
+  it("returns a usable layout", () => {
+    expect(buildCiTree(repo({ layout: blob('{"a":1}') })).layout).toBe('{"a":1}');
+  });
+});

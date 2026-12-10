@@ -1,6 +1,6 @@
 export type Perms = { admin: boolean; maintain?: boolean; push: boolean; triage?: boolean; pull: boolean };
 export type Me = { login: string; id: number; name: string | null; avatar_url: string; appSlug: string | null };
-export type Installation = { id: number; account: { login: string; type: "User" | "Organization"; avatar_url: string }; repository_selection: string; html_url: string };
+export type Installation = { id: number; account: { id: number; login: string; type: "User" | "Organization"; avatar_url: string }; repository_selection: string; html_url: string };
 export type RepoItem = { id: number; name: string; full_name: string; owner: string; private: boolean; permissions: Perms; default_branch: string; pushed_at: string | null; archived: boolean };
 export type Repo = { full_name: string; default_branch: string; permissions?: Perms; private: boolean; html_url: string };
 export type Branch = { name: string; sha: string; protected: boolean };
