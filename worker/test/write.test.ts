@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { authed } from "./authed";
-import { mockGitHub } from "./helpers";
+import { authed, mockGitHub } from "./helpers";
 
 const DISPATCH = "POST https://api.github.com/repos/octo/repo/actions/workflows/ci.yml/dispatches";
-const dispatch = (body: unknown) => authed("/api/r/octo/repo/dispatch", { method: "POST", body: JSON.stringify(body) });
+/** Strings are sent as the raw body; anything else as JSON. */
+const dispatch = (body: unknown) => authed("/api/r/octo/repo/dispatch", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
 const ok = { workflow: "ci.yml", ref: "main", inputs: { name: "x", n: 2, dry: true } };
 
 describe("POST /dispatch", () => {
@@ -12,7 +12,8 @@ describe("POST /dispatch", () => {
     ["an empty ref", { ...ok, ref: "" }],
     ["a non-scalar input", { ...ok, inputs: { a: { b: 1 } } }],
     ["more than 25 inputs", { ...ok, inputs: Object.fromEntries(Array.from({ length: 26 }, (_, i) => [`i${i}`, "v"])) }],
-    ["a missing body", null],
+    ["a null body", null],
+    ["an empty body", ""],
   ])("400 on %s, GitHub not called", async (_, body) => {
     const calls = mockGitHub({});
     const res = await dispatch(body);

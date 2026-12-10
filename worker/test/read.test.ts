@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import { authed as get } from "./authed";
-import { mockGitHub } from "./helpers";
+import { authed as get, mockGitHub } from "./helpers";
 
 const API = "https://api.github.com";
 const RUN = `${API}/repos/octo/repo/actions/runs/9`;

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authed } from "./authed";
-import { mockGitHub } from "./helpers";
+import { authed, mockGitHub } from "./helpers";
 
 const HEAD = "a".repeat(40);
 // 409 stale/protected shapes are covered in worker/routes/ci.test.ts.
