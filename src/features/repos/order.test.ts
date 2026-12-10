@@ -3,7 +3,7 @@ import type { Installation, RepoItem } from "@/api/types";
 import { orderInstallations, orderRepos } from "./order";
 
 const inst = (login: string) => ({ id: login.length, account: { login } }) as Installation;
-const repo = (name: string, pushed_at: string, archived = false) => ({ name, pushed_at, archived }) as RepoItem;
+const repo = (name: string, pushed_at: string | null, archived = false) => ({ name, pushed_at, archived }) as RepoItem;
 
 describe("orderInstallations", () => {
   it("puts the personal account first, then others alphabetically", () => {
@@ -23,7 +23,7 @@ describe("orderRepos", () => {
     expect(out.map((r) => r.name)).toEqual(["new", "old", "arch-new", "arch-old"]);
   });
   it("puts never-pushed repos after pushed ones", () => {
-    const out = orderRepos([repo("none", null as unknown as string), repo("pushed", "2026-01-01T00:00:00Z")]);
+    const out = orderRepos([repo("none", null), repo("pushed", "2026-01-01T00:00:00Z")]);
     expect(out.map((r) => r.name)).toEqual(["pushed", "none"]);
   });
 });
