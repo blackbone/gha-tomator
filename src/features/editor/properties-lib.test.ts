@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseWorkflow, type JobInfo } from "@/lib/yaml/workflow";
-import { blockReason, FIELDS, plural, readonlyFacts, splitFileKey } from "./properties-lib";
+import { blockReason, commitDraft, FIELDS, plural, readonlyFacts, splitFileKey } from "./properties-lib";
 
 const WF = `on: push
 defaults: &d
@@ -80,4 +80,30 @@ it("splitFileKey keeps colons in the path", () => {
 
 it("plural", () => {
   expect([plural(0, "job"), plural(1, "job"), plural(2, "job")]).toEqual(["0 jobs", "1 job", "2 jobs"]);
+});
+
+describe("commitDraft", () => {
+  const spy = (ok: boolean) => {
+    const calls: string[] = [];
+    return { calls, set: (v: string) => (calls.push(v), ok) };
+  };
+  it("unchanged (after trimming) writes nothing and shows the value", () => {
+    const s = spy(true);
+    expect(commitDraft("build  ", "build", s.set)).toBe("build");
+    expect(s.calls).toEqual([]);
+  });
+  it("changed draft is written trimmed and shown", () => {
+    const s = spy(true);
+    expect(commitDraft(" Build ", "build", s.set)).toBe("Build");
+    expect(s.calls).toEqual(["Build"]);
+  });
+  it("rejected draft reverts to the value", () => {
+    const s = spy(false);
+    expect(commitDraft("x", "build", s.set)).toBe("build");
+    expect(s.calls).toEqual(["x"]);
+  });
+});
+
+it("uncountable steps/env show as set", () => {
+  expect(readonlyFacts({ ...jobs.build!, matrix: null, concurrency: false, steps: undefined, env: undefined })).toEqual(["steps: set · env: set"]);
 });

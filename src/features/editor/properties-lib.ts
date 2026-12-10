@@ -30,6 +30,13 @@ export function readonlyFacts(job: JobInfo): string[] {
     job.uses && `uses: ${job.uses}`,
     job.matrix && (job.matrix.kind === "static" ? `matrix: ${plural(job.matrix.size, "combination")}` : "matrix: dynamic"),
     job.concurrency && "concurrency: set",
-    `steps: ${job.steps} · env: ${job.env}`,
+    `steps: ${job.steps ?? "set"} · env: ${job.env ?? "set"}`,
   ].filter((x): x is string => !!x);
+}
+
+/** Commit an input draft through `set` (false = rejected) and return what the input should show. */
+export function commitDraft(draft: string, value: string, set: (v: string) => boolean): string {
+  const v = draft.trim();
+  if (v === value) return value;
+  return set(v) ? v : value;
 }

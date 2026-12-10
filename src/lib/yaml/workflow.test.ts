@@ -59,6 +59,11 @@ describe("parse", () => {
     if (!p.ok) throw new Error(p.error);
     expect(p.jobs.map((j) => [j.steps, j.env])).toEqual([[2, 2], [0, 0], [0, 0]]);
   });
+  it("steps/env set via alias or expression are not countable", () => {
+    const p = parseWorkflow("on: push\nx: &s [{ run: a }]\njobs:\n  a:\n    runs-on: x\n    env: ${{ fromJSON(needs.b.outputs.env) }}\n    steps: *s\n  b:\n    runs-on: x\n    steps:\n");
+    if (!p.ok) throw new Error(p.error);
+    expect(p.jobs.map((j) => [j.steps, j.env])).toEqual([[undefined, undefined], [0, 0]]);
+  });
   it("dynamic matrix", () => {
     const p = parseWorkflow("on: push\njobs:\n  a:\n    runs-on: x\n    strategy:\n      matrix: ${{ fromJSON(needs.x.outputs.m) }}\n");
     expect(p.ok && p.jobs[0]!.matrix).toEqual({ kind: "dynamic" });

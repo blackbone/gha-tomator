@@ -4,7 +4,7 @@ import { Button, Input } from "@/components/ui";
 import { validateWorkflow } from "@/lib/yaml/validate";
 import { parseWorkflow, type EditField } from "@/lib/yaml/workflow";
 import { CI, fileName, nodeId, splitNode } from "./model";
-import { blockReason, FIELDS, plural, readonlyFacts, splitFileKey } from "./properties-lib";
+import { blockReason, commitDraft, FIELDS, plural, readonlyFacts, splitFileKey } from "./properties-lib";
 import { useEditor, type EditorStore } from "./store";
 
 const caption = "text-[12px] text-fg-muted";
@@ -17,9 +17,9 @@ export function Properties({ store, canWrite, onDelete }: { store: EditorStore; 
   const selection = useEditor(store, (s) => s.selection);
   const fk = selection.nodeId ? splitNode(selection.nodeId).fk : selection.fileKey;
   const text = useEditor(store, (s) => (fk ? s.texts[fk] : undefined));
-  const parsed = useMemo(() => (text === undefined ? null : parseWorkflow(text)), [text]);
+  const parsed = useMemo(() => parseWorkflow(text ?? ""), [text]);
 
-  if (!fk || text === undefined || !parsed) return <p className={`p-4 ${caption}`}>Select a job to see its properties.</p>;
+  if (!fk || text === undefined) return <p className={`p-4 ${caption}`}>Select a job to see its properties.</p>;
   const { branch, path } = splitFileKey(fk);
   const readonly = branch !== CI;
   const jobId = selection.nodeId && splitNode(selection.nodeId).job;
@@ -87,7 +87,7 @@ function Field({ id, field, value, blocked, store }: { id: string; field: EditFi
   const inputId = `prop-${field}`;
   const hintId = `${inputId}-hint`;
   const commit = (el: HTMLInputElement) => {
-    if (el.value !== value && !store.setField(id, field, el.value).ok) el.value = value;
+    el.value = commitDraft(el.value, value, (v) => store.setField(id, field, v).ok);
   };
   return (
     <div className="flex flex-col gap-1">
