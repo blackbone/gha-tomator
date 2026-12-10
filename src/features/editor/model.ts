@@ -12,15 +12,36 @@ export const splitNode = (id: string) => {
   return { fk: id.slice(0, i), job: id.slice(i + 1) };
 };
 
-export type Layout = { v: 1; groups: Record<string, { x: number; y: number }>; nodes: Record<string, { x: number; y: number }> };
+export const LAYOUT_PATH = ".github/ci-graph.json";
+type XY = { x: number; y: number };
+export type Layout = { v: 1; groups: Record<string, XY>; nodes: Record<string, XY> };
+
+/** Keep only `{x, y}` entries with finite numbers: the file comes from the repo and may be hand-edited. */
+const xyMap = (m: unknown): Record<string, XY> =>
+  m && typeof m === "object"
+    ? Object.fromEntries(Object.entries(m as Record<string, Partial<XY> | null>).flatMap(([k, p]) => (Number.isFinite(p?.x) && Number.isFinite(p?.y) ? [[k, { x: p!.x!, y: p!.y! }]] : [])))
+    : {};
+
 export const parseLayout = (t: string | null): Layout | null => {
   try {
     const j = t ? JSON.parse(t) : null;
-    return j && j.v === 1 ? j : null;
+    return j && j.v === 1 ? { v: 1, groups: xyMap(j.groups), nodes: xyMap(j.nodes) } : null;
   } catch {
     return null;
   }
 };
+
+/** Positions of the graph's groups and jobs: stale entries of removed files/jobs never appear. */
+export function layoutOf(nodes: Node[]): Layout {
+  const l: Layout = { v: 1, groups: {}, nodes: {} };
+  for (const n of nodes) (n.type === "group" ? l.groups : l.nodes)[n.id] = { x: n.position.x, y: n.position.y };
+  return l;
+}
+
+const byKey = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : a > b ? 1 : 0);
+/** Byte-stable `ci-graph.json` text: keys sorted at every level, 2-space indent, trailing newline. */
+export const serializeLayout = (l: Layout) =>
+  JSON.stringify(l, (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(byKey)) : v), 2) + "\n";
 
 export type JobNodeData = { job: JobInfo; fk: string; readonly: boolean; highlight?: boolean; issue?: string };
 export type GroupNodeData = { label: string; branch: string; readonly: boolean; error?: string; jobs: number };

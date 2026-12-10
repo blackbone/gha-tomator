@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CiTree } from "@shared/schemas";
+import { parseLayout, serializeLayout } from "./model";
 import { createEditorStore, useEditor } from "./store";
 
 // No DOM renderer is installed: capture what the hook hands to React instead.
@@ -233,6 +234,84 @@ describe("editor store", () => {
     expect(s.changedFiles()).toEqual([]);
     expect(s.layout()).toEqual({ v: 1, groups: {}, nodes: {} });
     expect(mem.size).toBe(0);
+  });
+});
+
+describe("layout", () => {
+  const J = ".github/ci-graph.json";
+  const json = (s: ReturnType<typeof make>) => s.changedFiles().find((f) => f.path === J);
+  const withLayout = (layout: string) => {
+    const s = createEditorStore({ owner: "acme", repo: "app", canWrite: true });
+    s.load({ ...tree(), layout }, { restore: false });
+    return s;
+  };
+
+  it("serialization is byte-stable: sorted keys, 2-space indent, trailing newline", () => {
+    const a = serializeLayout({ v: 1, nodes: { b: { y: 2, x: 1 }, a: { x: 3, y: 4 } }, groups: { z: { x: 0, y: 0 } } });
+    expect(a).toBe('{\n  "groups": {\n    "z": {\n      "x": 0,\n      "y": 0\n    }\n  },\n  "nodes": {\n    "a": {\n      "x": 3,\n      "y": 4\n    },\n    "b": {\n      "x": 1,\n      "y": 2\n    }\n  },\n  "v": 1\n}\n');
+    expect(serializeLayout(parseLayout(a)!)).toBe(a);
+  });
+
+  it("parseLayout keeps only valid entries and rejects other versions", () => {
+    expect(parseLayout('{"v":1,"nodes":{"a":{"x":1,"y":2},"b":{"x":"1","y":2},"c":null}}')).toEqual({ v: 1, groups: {}, nodes: { a: { x: 1, y: 2 } } });
+    expect(parseLayout('{"v":2,"groups":{},"nodes":{}}')).toBeNull();
+    expect(parseLayout("{")).toBeNull();
+  });
+
+  it("Pin off: no ci-graph.json in changedFiles", () => {
+    const s = make();
+    s.move(n(B, "lint"), 1, 2);
+    expect(s.changedFiles()).toEqual([]);
+  });
+
+  it("Pin on: writes every existing group and job, before is empty for a new file", () => {
+    const s = make();
+    s.move(n(B, "lint"), 1, 2);
+    expect(s.setPinned(true)).toEqual({ ok: true });
+    const f = json(s)!;
+    expect(f.before).toBe("");
+    const l = parseLayout(f.after)!;
+    expect(serializeLayout(l)).toBe(f.after);
+    expect(Object.keys(l.groups).sort()).toEqual([D, E, B].sort());
+    expect(Object.keys(l.nodes).sort()).toEqual([n(B, "lint"), n(B, "pkg"), n(B, "test"), n(D, "ship"), n(E, "call")].sort());
+    expect(l.nodes[n(B, "lint")]).toEqual({ x: 1, y: 2 });
+    expect(s.dirty()).toBe(true);
+    s.setPinned(false);
+    expect(s.changedFiles()).toEqual([]);
+  });
+
+  it("existing file is the starting layout, stale entries are dropped, new nodes are auto-placed", () => {
+    const s = withLayout(JSON.stringify({ v: 1, groups: { "ci:.github/workflows/gone.yml": { x: 9, y: 9 } }, nodes: { [n(B, "lint")]: { x: 7, y: 8 }, [n(B, "gone")]: { x: 1, y: 1 } } }));
+    expect(s.layout().nodes[n(B, "lint")]).toEqual({ x: 7, y: 8 });
+    s.setPinned(true);
+    const l = parseLayout(json(s)!.after)!;
+    expect(l.groups["ci:.github/workflows/gone.yml"]).toBeUndefined();
+    expect(l.nodes[n(B, "gone")]).toBeUndefined();
+    expect(l.nodes[n(B, "lint")]).toEqual({ x: 7, y: 8 });
+    expect(l.nodes[n(B, "pkg")]).toBeDefined();
+  });
+
+  it("Pin on with positions equal to the existing file: no change", () => {
+    const s = make();
+    s.setPinned(true);
+    const s2 = withLayout(json(s)!.after);
+    s2.setPinned(true);
+    expect(s2.changedFiles()).toEqual([]);
+    expect(s2.dirty()).toBe(false);
+  });
+
+  it("autoLayout drops positions, including the pinned file's", () => {
+    const s = withLayout(JSON.stringify({ v: 1, groups: { [B]: { x: 500, y: 500 } }, nodes: { [n(B, "lint")]: { x: 7, y: 8 } } }));
+    expect(s.autoLayout()).toEqual({ ok: true });
+    expect(s.layout()).toEqual({ v: 1, groups: {}, nodes: {} });
+    s.setPinned(true);
+    expect(parseLayout(json(s)!.after)!.nodes[n(B, "lint")]).not.toEqual({ x: 7, y: 8 });
+  });
+
+  it("setPinned needs write access", () => {
+    const s = make(false);
+    expect(s.setPinned(true)).toMatchObject({ ok: false });
+    expect(s.changedFiles()).toEqual([]);
   });
 });
 
