@@ -5,8 +5,8 @@
 import { useSyncExternalStore } from "react";
 import type { CiTree } from "@shared/schemas";
 import * as wf from "@/lib/yaml/workflow";
-import { cycleIfConnect } from "@/lib/yaml/validate";
-import { CI, fileKey, nodeId, parseLayout, splitNode, type Layout } from "./model";
+import { cycleIfConnect, cycleMessage } from "@/lib/yaml/validate";
+import { buildGraph, CI, fileKey, LAYOUT_PATH, layoutOf, nodeId, parseLayout, serializeLayout, splitNode, type Layout } from "./model";
 
 export type EditorState = {
   tree: CiTree | null;
@@ -14,6 +14,8 @@ export type EditorState = {
   /** Current text of every loaded file; only `ci` files are ever changed. */
   texts: Record<string, string>;
   positions: Layout;
+  /** "Pin layout": publish writes the current positions to `ci:.github/ci-graph.json`. */
+  pinned: boolean;
   selection: { fileKey?: string; nodeId?: string };
   error?: string;
   highlight: Set<string>;
@@ -49,10 +51,10 @@ function readSaved(key: string): Saved | null {
 export function createEditorStore({ owner, repo, canWrite }: { owner: string; repo: string; canWrite: boolean }) {
   const key = `gk:editor:${owner}/${repo}`;
   const listeners = new Set<() => void>();
-  let s: EditorState = { tree: null, original: {}, texts: {}, positions: emptyLayout(), selection: {}, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false };
+  let s: EditorState = { tree: null, original: {}, texts: {}, positions: emptyLayout(), pinned: false, selection: {}, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false };
   /** `ci` HEAD the current edits are based on (older than `tree.baseHead` after an older-base restore). */
   let editBase: string | null = null;
-  let changedCache: { texts: Record<string, string>; out: ChangedFile[] } | null = null;
+  let changedCache: { texts: Record<string, string>; positions: Layout; pinned: boolean; out: ChangedFile[] } | null = null;
 
   const set = (patch: Partial<EditorState>) => {
     s = { ...s, ...patch };
@@ -68,14 +70,21 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
   };
 
   function changedFiles(): ChangedFile[] {
-    if (changedCache?.texts === s.texts) return changedCache.out;
-    const out = (s.tree?.files ?? [])
+    const { texts, positions, pinned, tree } = s;
+    if (changedCache && changedCache.texts === texts && changedCache.positions === positions && changedCache.pinned === pinned) return changedCache.out;
+    const out = (tree?.files ?? [])
       .filter((f) => f.branch === CI)
       .flatMap((f) => {
         const fk = fileKey(f);
         return s.texts[fk] !== s.original[fk] ? [{ path: f.path, before: s.original[fk]!, after: s.texts[fk]! }] : [];
       });
-    changedCache = { texts: s.texts, out };
+    if (pinned && tree) {
+      // the graph as drawn: pinned positions win, everything else is auto-placed; only existing files/jobs
+      const files = tree.files.map((f) => ({ ...f, text: texts[fileKey(f)]! }));
+      const before = tree.layout ?? "", after = serializeLayout(layoutOf(buildGraph(files, positions, owner, repo, NO_HIGHLIGHT, false).nodes));
+      if (after !== before) out.push({ path: LAYOUT_PATH, before, after });
+    }
+    changedCache = { texts, positions, pinned, out };
     return out;
   }
 
@@ -144,7 +153,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
         older = true;
       }
     }
-    set({ tree, original, texts, positions: parseLayout(tree.layout) ?? emptyLayout(), selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: older });
+    set({ tree, original, texts, positions: parseLayout(tree.layout) ?? emptyLayout(), pinned: false, selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: older });
     return OK;
   }
 
@@ -181,7 +190,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
       if (!jobs || !t || !jobs.some((j) => j.id === a.job)) return fail(`job not found in ${b.fk}`);
       if (t.needs.includes(a.job)) return succeed();
       const cycle = cycleIfConnect(jobs, a.job, b.job);
-      if (cycle) return fail(`needs cycle: ${cycle.join(" → ")}`, [...new Set(cycle)].map((j) => nodeId(b.fk, j)));
+      if (cycle) return fail(cycleMessage(a.job, b.job, cycle), [...new Set(cycle)].map((j) => nodeId(b.fk, j)));
       return patch(b.fk, (text) => wf.setNeeds(text, b.job, [...t.needs, a.job]));
     },
     disconnect(source: string, target: string): OpResult {
@@ -218,6 +227,15 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
       const p = s.positions;
       const positions = id.includes("#") ? { ...p, nodes: { ...p.nodes, [id]: { x, y } } } : { ...p, groups: { ...p.groups, [id]: { x, y } } };
       return succeed({ positions });
+    },
+    /** Drop all positions (pinned file included): every node is placed by dagre again. */
+    autoLayout(): OpResult {
+      return succeed({ positions: emptyLayout() });
+    },
+    setPinned(pinned: boolean): OpResult {
+      const d = denied();
+      if (d) return fail(d);
+      return succeed({ pinned });
     },
     select(selection: EditorState["selection"]) {
       set({ selection });

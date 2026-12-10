@@ -10,5 +10,6 @@ export default defineConfig({
   reporter: process.env.CI ? [["github"], ["list"]] : "list",
   use: { baseURL, trace: "on-first-retry" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: process.env.BASE_URL ? undefined : { command: "pnpm build && pnpm preview --port 4173 --strictPort", url: baseURL, reuseExistingServer: !process.env.CI, timeout: 180_000 },
+  // CI builds in the step before, so only serve there.
+  webServer: process.env.BASE_URL ? undefined : { command: `${process.env.CI ? "" : "pnpm build && "}pnpm preview --port 4173 --strictPort`, url: baseURL, reuseExistingServer: !process.env.CI, timeout: 180_000 },
 });

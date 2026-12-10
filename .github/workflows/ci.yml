@@ -1,4 +1,4 @@
-name: E2E
+name: CI
 
 on:
   push:
@@ -9,17 +9,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: e2e-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  playwright:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      # shortcut: the preview Worker serves whichever branch it is linked to, not necessarily this commit; wait for its Workers Build once the suite covers branch-specific behaviour.
-      # Unset repo variable PREVIEW_URL → Playwright builds and serves this commit locally instead.
-      BASE_URL: ${{ vars.PREVIEW_URL }}
     steps:
       # actions/checkout inits a SHA-1 repo and this one is SHA-256, so check out with git directly
       - name: Checkout
@@ -37,8 +33,25 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm i --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - id: playwright
+        run: echo "version=$(pnpm exec playwright --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --with-deps chromium
+      - if: steps.browsers.outputs.cache-hit == 'true'
+        run: pnpm exec playwright install-deps chromium
       - run: pnpm e2e
+        env:
+          # shortcut: the preview Worker serves whichever branch it is linked to, not necessarily this commit; wait for its Workers Build once the suite covers branch-specific behaviour.
+          # Unset repo variable PREVIEW_URL → Playwright serves the build from the step above.
+          BASE_URL: ${{ vars.PREVIEW_URL }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

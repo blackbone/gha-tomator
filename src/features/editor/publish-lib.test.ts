@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareUrl, defaultMessage, publishBody, rebase } from "./publish-lib";
+import { compareUrl, defaultMessage, publishBody, rebase, rebaseFile } from "./publish-lib";
 
 const P = ".github/workflows/build.yml";
 const WF = `on: workflow_call
@@ -88,6 +88,17 @@ describe("rebase", () => {
   });
   it("conflict when deleted upstream", () => {
     expect(rebase(original, edited, null)).toEqual({ ok: false, conflict: "deleted" });
+  });
+});
+
+describe("rebaseFile", () => {
+  const J = ".github/ci-graph.json";
+  it("writes ci-graph.json whole: new file after HEAD moved, or upstream changed it", () => {
+    expect(rebaseFile({ path: J, before: "", after: "{}\n" }, null)).toEqual({ ok: true, text: "{}\n" });
+    expect(rebaseFile({ path: J, before: "{\"a\":1}\n", after: "{}\n" }, "{\"b\":2}\n")).toEqual({ ok: true, text: "{}\n" });
+  });
+  it("rebases workflows as text", () => {
+    expect(rebaseFile({ path: ".github/workflows/a.yml", before: "a: 1\n", after: "a: 2\n" }, null)).toEqual({ ok: false, conflict: "deleted" });
   });
 });
 

@@ -1,0 +1,32 @@
+/* React Flow themed with the app's variables (src/index.css), so light and dark follow the theme toggle. */
+.react-flow {
+  color-scheme: light;
+  --xy-background-color: var(--bg);
+  --xy-background-pattern-dots-color: var(--border);
+  --xy-edge-stroke: var(--fg-subtle);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-edge-label-background-color: var(--bg);
+  --xy-edge-label-color: var(--fg-muted);
+  --xy-handle-background-color: var(--fg-muted);
+  --xy-handle-border-color: var(--bg);
+  --xy-selection-background-color: color-mix(in srgb, var(--accent) 8%, transparent);
+  --xy-selection-border: 1px dotted var(--accent);
+  --xy-minimap-background-color: var(--bg-inset);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--muted) 60%, transparent);
+  --xy-minimap-mask-stroke-color: var(--border);
+  --xy-minimap-node-background-color: var(--muted);
+  --xy-minimap-node-stroke-color: var(--border);
+  --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--fg-muted);
+  --xy-controls-button-color-hover: var(--fg);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: none;
+  --xy-attribution-background-color: transparent;
+}
+.dark .react-flow { color-scheme: dark; }
+.react-flow__controls { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.react-flow__minimap { border: 1px solid var(--border); border-radius: 6px; }
+/* `group` is our own node type: drop React Flow's built-in group frame. */
+.react-flow__node-group { padding: 0; border: 0; border-radius: 0; background: transparent; text-align: left; box-shadow: none !important; }

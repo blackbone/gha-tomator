@@ -299,6 +299,7 @@ If a field is defined via alias/anchor/merge key, or in a flow style that can't 
 ## 8. General errors and states
 
 - 401 → sign in again. 403/404 on a private repo → "no access or App not installed on this repo".
+- 403 with `X-GitHub-SSO: required; url=…` (SAML SSO org) → "authorize your token" with GitHub's authorize link; `partial-results` on a list → per-org "Authorize for <org> (SAML SSO)" notice in the repo picker.
 - 429/secondary rate limit → show time until retry, pause polling per `Retry-After`/`x-ratelimit-reset`.
 - Stale data: "updated N s ago" label; on refresh error, a yellow marker.
 - Offline: polling paused, refresh immediately when the network comes back.
