@@ -13,8 +13,15 @@ export function rateLimited(retryAfterS?: number, now = Date.now()) {
   else if (now >= pausedUntil) pausedUntil = now + Math.min(BASE * 2 ** strikes++, CAP);
 }
 
-/** Any successful response resets the backoff schedule. */
-export const rateOk = () => void (strikes = 0);
+/** A success after the pause has elapsed resets the schedule; an in-flight success landing mid-pause must not undo it. */
+export const rateOk = (now = Date.now()) => void (now >= pausedUntil && (strikes = 0));
+
+/** Freshness suffix: offline wins over the rate-limit countdown. */
+export function pauseNote(online: boolean, until: number, now: number) {
+  if (!online) return " · offline · paused";
+  const s = Math.ceil((until - now) / 1000);
+  return s > 0 ? ` · paused ${s} s (rate limit)` : "";
+}
 
 /** refetchInterval factory: base ms ± 20% jitter, paused while rate-limited. */
 export const every = (ms: number) => () => {

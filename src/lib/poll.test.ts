@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { every, rateLimited, rateLimitedUntil, rateOk } from "./poll";
+import { every, pauseNote, rateLimited, rateLimitedUntil, rateOk } from "./poll";
 
 // Each 429 arrives once the previous pause has elapsed; returns the new pause length in seconds.
 const pause = (ra?: number) => {
@@ -9,7 +9,7 @@ const pause = (ra?: number) => {
 };
 
 describe("rate-limit backoff", () => {
-  afterEach(rateOk);
+  afterEach(() => rateOk());
 
   it("doubles from 60 s and caps at 15 min", () => {
     expect(Array.from({ length: 7 }, () => pause())).toEqual([60, 120, 240, 480, 900, 900, 900]);
@@ -17,8 +17,14 @@ describe("rate-limit backoff", () => {
 
   it("resets after a success", () => {
     pause(); pause();
-    rateOk();
+    rateOk(rateLimitedUntil());
     expect(pause()).toBe(60);
+  });
+
+  it("ignores a success that lands mid-pause", () => {
+    pause();
+    rateOk(rateLimitedUntil() - 1);
+    expect(pause()).toBe(120);
   });
 
   it("Retry-After takes precedence and leaves the schedule alone", () => {
@@ -51,5 +57,22 @@ describe("every", () => {
     rateLimited(30, 1000);
     expect(every(10_000)()).toBe(30_000);
     rateOk();
+  });
+});
+
+describe("pauseNote", () => {
+  it("is empty when online and not rate-limited", () => {
+    expect(pauseNote(true, 0, 5000)).toBe("");
+    expect(pauseNote(true, 5000, 5000)).toBe("");
+  });
+
+  it("counts down the rate-limit pause in whole seconds", () => {
+    expect(pauseNote(true, 65_000, 5000)).toBe(" · paused 60 s (rate limit)");
+    expect(pauseNote(true, 5001, 5000)).toBe(" · paused 1 s (rate limit)");
+  });
+
+  it("shows offline, which wins over the countdown", () => {
+    expect(pauseNote(false, 0, 5000)).toBe(" · offline · paused");
+    expect(pauseNote(false, 65_000, 5000)).toBe(" · offline · paused");
   });
 });
