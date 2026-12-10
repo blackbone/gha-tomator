@@ -77,7 +77,7 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
         (result) => outcomeOf({ result }),
         (error) => outcomeOf({ error }),
       );
-      setOutcome(o);
+      setOutcome(o.kind === "unknown" ? { ...o, mode } : o);
       if (o.kind !== "done") return;
       // drop the written edits first: a failed reload must not leave them to be published twice
       store.reset(store.getState().tree!);
@@ -103,7 +103,7 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
     run("reload", async () => {
       const fresh = await fetchTree();
       if (fresh.baseHead !== baseHead) setOutcome({ kind: "stale", head: fresh.baseHead });
-      else if (mode === "commit") setOutcome(null);
+      else if (outcome?.kind === "unknown" && outcome.mode === "commit") setOutcome(null);
     });
 
   const errors = issues?.length ?? 0;
@@ -181,9 +181,9 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
             <div className="flex flex-wrap items-center gap-2">
               <span>
                 Network error: unknown whether the write went through. Edits kept;{" "}
-                {mode === "pr" ? `a pull request doesn't move ${CI}, so check open pull requests before retrying.` : `reload ${CI} to check before retrying.`}
+                {outcome.mode === "pr" ? `a pull request doesn't move ${CI}, so check open pull requests before retrying.` : `reload ${CI} to check before retrying.`}
               </span>
-              {mode === "pr" && link(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`, "Open pull requests ↗")}
+              {outcome.mode === "pr" && link(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`, "Open pull requests ↗")}
               <Button size="sm" disabled={!!busy} onClick={reload}>{busy === "reload" ? "Reloading…" : `Reload ${CI}`}</Button>
             </div>
           </Alert>

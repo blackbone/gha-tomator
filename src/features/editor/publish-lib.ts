@@ -96,7 +96,8 @@ export type Outcome =
   | { kind: "done"; result: PublishResult }
   | { kind: "stale"; head: string | null }
   | { kind: "protected"; message: string }
-  | { kind: "unknown" }
+  /** `mode`: what was written (set by the caller), since the radio can change before Reload. */
+  | { kind: "unknown"; mode?: PublishBody["mode"] }
   | { kind: "error"; text: string };
 
 /** Write response (result or thrown error) → banner. A failed fetch or an unreadable 2xx body leaves the write outcome unknown. */
