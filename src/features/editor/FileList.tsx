@@ -16,8 +16,12 @@ export function FileList({ files, changed, onGo }: { files: CiFile[]; changed: S
         return (
           <button key={fk} className={item} title={f.path} onClick={() => onGo(fk)}>
             <span className="truncate">{fileName(f.path)}</span>
-            {changed.has(fk) && <span className="text-warn" aria-hidden>●</span>}
-            {changed.has(fk) && <span className="sr-only">modified</span>}
+            {changed.has(fk) && (
+              <>
+                <span className="text-warn" aria-hidden>●</span>
+                <span className="sr-only">modified</span>
+              </>
+            )}
           </button>
         );
       })}

@@ -5,13 +5,20 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CiTree } from "@shared/schemas";
 import { Editor } from "./Editor";
 import { FileList } from "./FileList";
+import type { EditorStore } from "./store";
 
-const m = vi.hoisted(() => ({ api: vi.fn(), repo: {} as Record<string, unknown> }));
+const m = vi.hoisted(() => ({ api: vi.fn(), repo: {} as Record<string, unknown>, fitView: vi.fn(), store: null as null | EditorStore }));
 vi.mock("@/api/client", async (orig) => ({ ...(await orig<object>()), api: m.api }));
 vi.mock("@/features/repo", () => ({ useRepoParams: () => ({ owner: "acme", repo: "app", base: "/api/r/acme/app" }), useRepo: () => m.repo }));
 vi.mock("@/components/Layout", () => ({ Page: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 // React Flow needs layout APIs happy-dom lacks; the graph itself is covered by model.test.ts.
-vi.mock("./Canvas", () => ({ Canvas: () => null }));
+vi.mock("./Canvas", () => ({
+  Canvas: ({ store }: { store: EditorStore }) => {
+    m.store = store;
+    return null;
+  },
+}));
+vi.mock("@xyflow/react", async (orig) => ({ ...(await orig<object>()), useReactFlow: () => ({ fitView: m.fitView }) }));
 
 const BUILD = "on: workflow_call\njobs:\n  lint:\n    runs-on: ubuntu-latest\n";
 const files = [
@@ -64,6 +71,13 @@ describe("Editor", () => {
     m.api.mockRejectedValue(new ApiError(403, { message: "sso", sso_url: "https://github.com/orgs/acme/sso" }));
     show();
     expect((await screen.findByText(/Authorize/)).getAttribute("href")).toBe("https://github.com/orgs/acme/sso");
+  });
+
+  it("goes to a file: selects its group and fits the view to it", async () => {
+    show();
+    fireEvent.click(await screen.findByText("release: main.yml"));
+    expect(m.fitView).toHaveBeenCalledWith({ nodes: [{ id: "release:.github/workflows/main.yml" }], padding: 0.2 });
+    expect(m.store!.getState().selection).toEqual({ fileKey: "release:.github/workflows/main.yml" });
   });
 
   it("keeps the workspace when a repo refetch fails but cached data exists", async () => {
