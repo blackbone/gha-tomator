@@ -70,7 +70,7 @@ export function RunCard() {
   return (
     <Page wide>
       <div className="flex flex-wrap items-center gap-3">
-        <Link to={`/${owner}/${repo}/builds`} className="text-[13px]">← Builds</Link>
+        <Link to={`/${owner}/${repo}/actions?workflow=${run.workflow_id}`} className="text-[13px]">← Actions</Link>
         <h1 className="m-0 text-xl font-semibold">{run.display_title || run.name} <span className="text-fg-muted font-normal">#{run.run_number}{run.run_attempt > 1 && ` (attempt ${run.run_attempt})`}</span></h1>
         <StatusPill status={run.status} conclusion={run.conclusion} extra={dur(run.run_started_at, done ? run.updated_at : null, now)} />
         <div className="flex-1" />

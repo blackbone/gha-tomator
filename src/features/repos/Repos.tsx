@@ -71,7 +71,7 @@ function Group({ inst, me, filter, slug }: { inst: Installation; me: string; fil
       {q.isError && <div className="p-3"><Alert>{errorText(q.error)}</Alert></div>}
       {q.isPending && <div className="px-4 py-3 border-t border-border-soft text-fg-muted text-[13px]">Loading…</div>}
       {shown.map((r) => (
-        <Link key={r.id} to={`/${r.owner}/${r.name}/checks`} className="flex flex-wrap gap-4 items-center px-4 py-3 border-t border-border-soft text-fg hover:bg-panel hover:no-underline">
+        <Link key={r.id} to={`/${r.owner}/${r.name}/actions`} className="flex flex-wrap gap-4 items-center px-4 py-3 border-t border-border-soft text-fg hover:bg-panel hover:no-underline">
           <span className="mono text-[13px] flex-[1_1_220px]">
             {r.name}
             {r.private && <span className="text-fg-subtle"> · private</span>}

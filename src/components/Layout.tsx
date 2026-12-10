@@ -38,8 +38,7 @@ export function Layout() {
               <ChevronDown className="w-3 h-3 text-fg-muted" />
             </Link>
             <nav className="flex gap-1 flex-wrap">
-              <NavLink to={`/${owner}/${repo}/checks`} className={tab}>Checks</NavLink>
-              <NavLink to={`/${owner}/${repo}/builds`} className={tab}>Builds</NavLink>
+              <NavLink to={`/${owner}/${repo}/actions`} className={tab}>Actions</NavLink>
               <NavLink to={`/${owner}/${repo}/editor`} className={tab}>CI editor</NavLink>
             </nav>
           </>

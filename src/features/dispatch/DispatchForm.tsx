@@ -1,17 +1,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 import { api, ApiError, errorText } from "@/api/client";
-import type { Run, Workflow } from "@/api/types";
+import type { Workflow } from "@/api/types";
 import type { DispatchResult } from "@shared/schemas";
-import { Page } from "@/components/Layout";
-import { Alert, Button, Empty, Input, Label, Section, Select } from "@/components/ui";
-import { Freshness } from "@/components/Freshness";
-import { useBranches, useRepo, useRepoParams } from "@/features/repo";
-import { RunsTable } from "@/features/runs/RunsTable";
+import { Alert, Button, Input, Label, Select } from "@/components/ui";
+import { useBranches, useRepoParams } from "@/features/repo";
 import { dispatchInputs, type DispatchInput } from "@/lib/yaml/dispatch";
-import { every, useNow } from "@/lib/poll";
-import { cn } from "@/lib/utils";
 
 type Val = string | boolean;
 const initial = (i: DispatchInput): Val => (i.type === "boolean" ? i.default === true || i.default === "true" : i.default !== undefined ? String(i.default) : i.type === "choice" ? (i.options?.[0] ?? "") : "");
@@ -42,7 +37,7 @@ function Field({ i, value, set, envs }: { i: DispatchInput; value: Val; set: (v:
   );
 }
 
-function DispatchForm({ wf, defaultBranch, canWrite }: { wf: Workflow; defaultBranch: string; canWrite: boolean }) {
+export function DispatchForm({ wf, defaultBranch, canWrite }: { wf: Workflow; defaultBranch: string; canWrite: boolean }) {
   const { owner, repo, base } = useRepoParams();
   const nav = useNavigate();
   const branches = useBranches();
@@ -103,54 +98,5 @@ function DispatchForm({ wf, defaultBranch, canWrite }: { wf: Workflow; defaultBr
         {!!missing.length && canWrite && <span className="text-xs text-fg-muted">Required: {missing.join(", ")}</span>}
       </div>
     </form>
-  );
-}
-
-export function Builds() {
-  const { owner, repo, base } = useRepoParams();
-  const repoQ = useRepo();
-  const [sp, setSp] = useSearchParams();
-  const now = useNow(5000);
-  const wfs = useQuery({ queryKey: ["workflows", owner, repo], queryFn: () => api<{ default_branch: string; workflows: Workflow[] }>(`${base}/workflows`), staleTime: 60_000 });
-  const list = (wfs.data?.workflows ?? []).filter((w) => w.dispatchable && w.state === "active");
-  const sel = list.find((w) => String(w.id) === sp.get("workflow")) ?? list[0];
-  const runs = useQuery({
-    queryKey: ["runs", owner, repo, "wf", sel?.id],
-    queryFn: () => api<{ runs: Run[] }>(`${base}/runs?workflow=${sel!.id}&per_page=20`),
-    enabled: !!sel,
-    refetchInterval: every(20_000),
-  });
-  const canWrite = !!repoQ.data?.permissions?.push;
-
-  return (
-    <Page wide>
-      {wfs.isError && <Alert>{errorText(wfs.error)}</Alert>}
-      <div className="flex flex-wrap gap-5 items-start">
-        <Section title="Manual workflows" className="flex-[1_1_240px] max-w-full md:max-w-[300px]">
-          {wfs.isPending && <Empty>Loading…</Empty>}
-          {wfs.isSuccess && !list.length && <Empty>No active workflows with workflow_dispatch on {wfs.data.default_branch}.</Empty>}
-          {list.map((w) => (
-            <button key={w.id} onClick={() => setSp({ workflow: String(w.id) })} className={cn("w-full text-left px-4 py-2.5 border-b border-border-soft last:border-b-0 flex flex-col cursor-pointer hover:bg-panel", w.id === sel?.id && "bg-muted")}>
-              <span className="font-medium">{w.name}</span>
-              <span className="mono text-xs text-fg-muted">{w.path}</span>
-            </button>
-          ))}
-        </Section>
-        <div className="flex-[999_1_520px] min-w-0 flex flex-col gap-5">
-          {sel && wfs.data && (
-            <Section title={<>Run <span className="mono font-normal">{sel.name}</span></>} right={<a href={sel.html_url} target="_blank" rel="noreferrer" className="text-xs">GitHub ↗</a>}>
-              <DispatchForm key={sel.id} wf={sel} defaultBranch={repoQ.data?.default_branch ?? wfs.data.default_branch} canWrite={canWrite} />
-            </Section>
-          )}
-          {sel && (
-            <Section title="Recent runs" right={<Freshness q={runs} intervalS={20} />}>
-              {runs.isError && <div className="p-3"><Alert>{errorText(runs.error)}</Alert></div>}
-              {runs.isSuccess && !runs.data.runs.length && <Empty>No runs yet.</Empty>}
-              {!!runs.data?.runs.length && <RunsTable runs={runs.data.runs} now={now} branch />}
-            </Section>
-          )}
-        </div>
-      </div>
-    </Page>
   );
 }
