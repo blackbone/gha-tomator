@@ -1,5 +1,6 @@
 import { parseDocument } from "yaml";
 import type { GhError } from "./gh";
+import type { CiTree } from "../shared/schemas";
 
 export const CI = "ci";
 const PATH_OK = /^\.github\/workflows\/[\w.-]+\.ya?ml$|^\.github\/ci-graph\.json$/;
@@ -76,3 +77,33 @@ export const b64 = (s: string) => {
   for (let i = 0; i < b.length; i += 0x8000) out += String.fromCharCode(...b.subarray(i, i + 0x8000));
   return btoa(out);
 };
+
+const MAX_BLOB = 1_000_000;
+type GqlBlob = { oid: string; text: string | null; isBinary: boolean; isTruncated: boolean; byteSize: number };
+type Tree = { entries: { name: string; path: string; type: string; object?: GqlBlob | null }[] } | null;
+/** Shape of the `/ci-tree` GraphQL `repository` result. */
+export type CiTreeRepo = { defaultBranchRef: { name: string } | null; ciRef: { target: { oid: string } } | null; ci: Tree; layout: GqlBlob | null; release: Tree; def: Tree };
+
+const usable = (b: GqlBlob) => !b.isBinary && !b.isTruncated && b.byteSize <= MAX_BLOB && b.text != null;
+
+/** CiTree from the GraphQL result; binary, truncated or >1 MB blobs go to `skipped` as `branch:path`. */
+export function buildCiTree(repo: CiTreeRepo): CiTree {
+  const def = repo.defaultBranchRef?.name ?? "master";
+  const out: CiTree = { baseHead: repo.ciRef?.target.oid ?? null, defaultBranch: def, layout: null, files: [], skipped: [] };
+  const collect = (branch: string, t: Tree) => {
+    for (const e of t?.entries ?? []) {
+      if (e.type !== "blob" || !/\.ya?ml$/.test(e.name) || !e.object) continue;
+      if (usable(e.object)) out.files.push({ branch, path: e.path, text: e.object.text!, oid: e.object.oid });
+      else out.skipped.push(`${branch}:${e.path}`);
+    }
+  };
+  if (repo.layout) {
+    if (usable(repo.layout)) out.layout = repo.layout.text;
+    else out.skipped.push(`${CI}:.github/ci-graph.json`);
+  }
+  collect(CI, repo.ci);
+  // The default branch may itself be `ci` or `release`: list each branch once.
+  if (def !== CI) collect(def, repo.def);
+  if (def !== "release") collect("release", repo.release);
+  return out;
+}

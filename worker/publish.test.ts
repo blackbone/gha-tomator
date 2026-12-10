@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GhError } from "./gh";
-import { b64, classifyPublishError, prBranchName, serverValidate, validatePaths } from "./publish";
+import { b64, buildCiTree, classifyPublishError, type CiTreeRepo, prBranchName, serverValidate, validatePaths } from "./publish";
 import { PublishBody } from "../shared/schemas";
 
 describe("validatePaths", () => {
@@ -74,5 +74,37 @@ describe("b64", () => {
   it("handles inputs larger than one chunk", () => {
     const s = "é".repeat(50_000);
     expect(new TextDecoder().decode(Uint8Array.from(atob(b64(s)), (ch) => ch.charCodeAt(0)))).toBe(s);
+  });
+});
+
+describe("buildCiTree", () => {
+  const blob = (text: string | null, o: Partial<{ isBinary: boolean; isTruncated: boolean; byteSize: number }> = {}) => ({ oid: "o", text, isBinary: false, isTruncated: false, byteSize: text?.length ?? 0, ...o });
+  const tree = (...names: [string, ReturnType<typeof blob>][]) => ({ entries: names.map(([name, object]) => ({ name, path: `.github/workflows/${name}`, type: "blob", object })) });
+  const repo = (o: Partial<CiTreeRepo>): CiTreeRepo => ({ defaultBranchRef: { name: "master" }, ciRef: null, ci: null, layout: null, release: null, def: null, ...o });
+
+  it("no ci branch: null baseHead, no ci files, missing release ignored", () => {
+    const t = buildCiTree(repo({ def: tree(["a.yml", blob("jobs: {}")]) }));
+    expect(t).toEqual({ baseHead: null, defaultBranch: "master", layout: null, skipped: [], files: [{ branch: "master", path: ".github/workflows/a.yml", text: "jobs: {}", oid: "o" }] });
+  });
+  it("lists a default branch named release or ci once", () => {
+    const rel = buildCiTree(repo({ defaultBranchRef: { name: "release" }, def: tree(["a.yml", blob("x")]), release: tree(["a.yml", blob("x")]) }));
+    expect(rel.files.map((f) => f.branch)).toEqual(["release"]);
+    const ci = buildCiTree(repo({ defaultBranchRef: { name: "ci" }, ciRef: { target: { oid: "h" } }, ci: tree(["a.yml", blob("x")]), def: tree(["a.yml", blob("x")]) }));
+    expect(ci.files.map((f) => f.branch)).toEqual(["ci"]);
+    expect(ci.baseHead).toBe("h");
+  });
+  it("skips binary, truncated, >1 MB blobs and non-yaml entries", () => {
+    const t = buildCiTree(
+      repo({
+        ci: tree(["ok.yml", blob("x")], ["bin.yml", blob(null, { isBinary: true })], ["cut.yaml", blob("x", { isTruncated: true })], ["big.yml", blob("x", { byteSize: 1_000_001 })], ["README.md", blob("x")]),
+        layout: blob("{}", { byteSize: 2_000_000 }),
+      }),
+    );
+    expect(t.files.map((f) => f.path)).toEqual([".github/workflows/ok.yml"]);
+    expect(t.skipped).toEqual(["ci:.github/ci-graph.json", "ci:.github/workflows/bin.yml", "ci:.github/workflows/cut.yaml", "ci:.github/workflows/big.yml"]);
+    expect(t.layout).toBeNull();
+  });
+  it("returns a usable layout", () => {
+    expect(buildCiTree(repo({ layout: blob('{"a":1}') })).layout).toBe('{"a":1}');
   });
 });

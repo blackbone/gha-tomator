@@ -2,22 +2,11 @@ import { Hono } from "hono";
 import type { HonoEnv } from "../env";
 import { gh, GhError, graphql } from "../gh";
 import { writeLimit } from "../guard";
-import { b64, CI, classifyPublishError, prBranchName, serverValidate, validatePaths } from "../publish";
-import { PublishBody, type CiTree, type PublishResult } from "../../shared/schemas";
+import { b64, buildCiTree, CI, classifyPublishError, prBranchName, serverValidate, validatePaths } from "../publish";
+import { PublishBody, type PublishResult } from "../../shared/schemas";
 
-const MAX_BLOB = 1_000_000;
-const treeFrag = `... on Tree { entries { name path type object { ... on Blob { oid text isBinary isTruncated byteSize } } } }`;
-
-type Entry = { name: string; path: string; type: string; object?: { oid: string; text: string | null; isBinary: boolean; isTruncated: boolean; byteSize: number } };
-/** Workflow files of one branch; binary, truncated or >1 MB blobs go to `skipped` as `branch:path`. */
-function collect(branch: string, t: { entries: Entry[] } | null, out: CiTree) {
-  for (const e of t?.entries ?? []) {
-    if (e.type !== "blob" || !/\.ya?ml$/.test(e.name) || !e.object) continue;
-    const b = e.object;
-    if (b.isBinary || b.isTruncated || b.byteSize > MAX_BLOB || b.text == null) out.skipped.push(`${branch}:${e.path}`);
-    else out.files.push({ branch, path: e.path, text: b.text, oid: b.oid });
-  }
-}
+const blobFrag = `... on Blob { oid text isBinary isTruncated byteSize }`;
+const treeFrag = `... on Tree { entries { name path type object { ${blobFrag} } } }`;
 
 async function commit(c: any, o: string, r: string, branch: string, head: string, body: PublishBody) {
   const [headline, ...rest] = body.message.split("\n");
@@ -48,21 +37,13 @@ export const ci = new Hono<HonoEnv>()
         defaultBranchRef{name target{oid} }
         ciRef: ref(qualifiedName:"refs/heads/${CI}"){target{oid}}
         ci: object(expression:"${CI}:.github/workflows"){${treeFrag}}
-        layout: object(expression:"${CI}:.github/ci-graph.json"){... on Blob{text isTruncated}}
+        layout: object(expression:"${CI}:.github/ci-graph.json"){${blobFrag}}
         release: object(expression:"release:.github/workflows"){${treeFrag}}
         def: object(expression:"HEAD:.github/workflows"){${treeFrag}}
       }}`,
       { o, r },
     );
-    const repo = d.repository;
-    const def = repo.defaultBranchRef?.name ?? "master";
-    const layoutOk = repo.layout && !repo.layout.isTruncated;
-    const out: CiTree = { baseHead: repo.ciRef?.target?.oid ?? null, defaultBranch: def, layout: layoutOk ? repo.layout.text : null, files: [], skipped: repo.layout && !layoutOk ? [`${CI}:.github/ci-graph.json`] : [] };
-    collect(CI, repo.ci, out);
-    // The default branch may itself be `ci` or `release`: list each branch once.
-    if (def !== CI) collect(def, repo.def, out);
-    if (def !== "release") collect("release", repo.release, out);
-    return c.json(out);
+    return c.json(buildCiTree(d.repository));
   })
   .post("/publish", writeLimit, async (c) => {
     const { o, r } = c.req.param() as { o: string; r: string };
@@ -76,11 +57,16 @@ export const ci = new Hono<HonoEnv>()
       if (err) return c.json({ error: "invalid", message: err }, 422);
     }
     const login = c.get("session").login;
+    const ciHead = () => gh<{ object: { sha: string } }>(c, `/repos/${o}/${r}/git/ref/heads/${CI}`).then((x) => x.object.sha);
+    const stale = (head: string | null) => c.json({ error: "stale", message: `${CI} has moved since you loaded it.`, head }, 409);
     try {
       if (body.mode === "commit") {
         const res = await commit(c, o, r, CI, body.baseHead, body);
         return c.json<PublishResult>({ mode: "commit", oid: res.oid, url: res.url });
       }
+      // The PR must be based on `ci` (spec 7.1): a baseHead that is not the current ci HEAD is stale.
+      const head = await ciHead();
+      if (head !== body.baseHead) return stale(head);
       const createRef = (branch: string) => gh(c, `/repos/${o}/${r}/git/refs`, { method: "POST", body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: body.baseHead }) }).then(() => branch);
       const name = prBranchName(login, new Date());
       // 422 "Reference already exists": two publishes in the same second; retry once with a suffix.
@@ -97,11 +83,9 @@ export const ci = new Hono<HonoEnv>()
     } catch (e) {
       if (!(e instanceof GhError)) throw e;
       const kind = classifyPublishError(e);
-      if (kind === "stale") {
-        const ref = await gh<any>(c, `/repos/${o}/${r}/git/ref/heads/${CI}`).catch(() => null);
-        return c.json({ error: "stale", message: `${CI} has moved since you loaded it.`, head: ref?.object?.sha ?? null }, 409);
-      }
-      if (kind === "protected") return c.json({ error: "protected", message: e.message }, 409);
+      if (kind === "stale") return stale(await ciHead().catch(() => null));
+      // Only a direct commit to ci is answered with "protected" (the SPA then offers a PR); in PR mode a PR would fail the same way.
+      if (kind === "protected" && body.mode === "commit") return c.json({ error: "protected", message: e.message }, 409);
       // GraphQL reports FORBIDDEN in a 200 body (wrapped as 422 by graphql()); surface it as GitHub's 403 with its reason.
       if (kind === "forbidden" && e.status !== 403) throw new GhError(403, e.body);
       throw e;
