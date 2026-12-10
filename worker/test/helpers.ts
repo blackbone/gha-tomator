@@ -11,8 +11,10 @@ export const ORIGIN = "https://gk.test";
 export const TOKEN = "ghu_test_access_token_123";
 export const CSRF = { Origin: ORIGIN, "X-Requested-With": "githubkins" };
 
-/** Runs the Worker's app; `bindings` override single bindings (e.g. a refusing rate limiter). */
-export const call = (path: string, init: RequestInit = {}, bindings: Partial<Env> = {}) => app.request(`${ORIGIN}${path}`, init, { ...testEnv, ...bindings });
+const allow = { limit: async () => ({ success: true }) } as unknown as RateLimit;
+/** Runs the Worker's app with always-allow rate limiters (the real ones would trip across tests); `bindings` override single bindings. */
+export const call = (path: string, init: RequestInit = {}, bindings: Partial<Env> = {}) =>
+  app.request(`${ORIGIN}${path}`, init, { ...testEnv, RL_API: allow, RL_AUTH: allow, RL_WRITE: allow, ...bindings });
 
 export const sessionCookie = async (s: Partial<Session> = {}) =>
   `__Host-s=${await seal(testEnv, { tok: TOKEN, exp: Math.floor(Date.now() / 1000) + 3600, uid: 1, login: "octo", ...s }, "s")}`;

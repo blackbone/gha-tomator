@@ -36,8 +36,9 @@ describe("session", () => {
     expect(setCookie(res, "__Host-s")).toBeUndefined();
   });
 
-  it("401 and clears an expired session", async () => {
-    const res = await call("/api/me", { headers: { Cookie: await sessionCookie({ exp: Math.floor(Date.now() / 1000) - 1 }) } });
+  // +10 s is inside the 30 s early-expiry margin, so it counts as expired too.
+  it.each([-1, 10])("401 and clears a session expiring in %i s", async (dt) => {
+    const res = await call("/api/me", { headers: { Cookie: await sessionCookie({ exp: Math.floor(Date.now() / 1000) + dt }) } });
     expect(res.status).toBe(401);
     expect(setCookie(res, "__Host-s")).toMatch(/Max-Age=0/);
   });

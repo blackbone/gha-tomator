@@ -5,7 +5,7 @@ export default defineConfig({
   test: {
     projects: [
       // workflow-parser imports its schema JSON without an import attribute; inline it so Vite handles the JSON as in the app build.
-      { extends: true, test: { name: "node", include: ["src/**/*.test.ts", "shared/**/*.test.ts"], server: { deps: { inline: ["@actions/workflow-parser"] } } } },
+      { extends: true, test: { name: "node", include: ["src/**/*.test.ts", "shared/**/*.test.ts", "worker/**/*.test.ts"], exclude: ["worker/test/**"], server: { deps: { inline: ["@actions/workflow-parser"] } } } },
       "./vitest.workers.config.ts",
     ],
   },
