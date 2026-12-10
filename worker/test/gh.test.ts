@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { authed as get, cookieValue, mockGitHub, sessionCookie, setCookie, TOKEN } from "./helpers";
+import { authed as get } from "./authed";
+import { cookieValue, mockGitHub, sessionCookie, setCookie, TOKEN } from "./helpers";
 
 const ME = "GET https://api.github.com/user";
 

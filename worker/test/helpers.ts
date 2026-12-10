@@ -19,10 +19,6 @@ export const call = (path: string, init: RequestInit = {}, bindings: Partial<Env
 export const sessionCookie = async (s: Partial<Session> = {}) =>
   `__Host-s=${await seal(testEnv, { tok: TOKEN, exp: Math.floor(Date.now() / 1000) + 3600, uid: 1, login: "octo", ...s }, "s")}`;
 
-/** `call` as a signed-in user; non-GET requests also get the CSRF headers and a JSON content type. `headers` override any of them. */
-export const authed = async (path: string, init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {}) =>
-  call(path, { ...init, headers: { ...(init.method && init.method !== "GET" && { ...CSRF, "Content-Type": "application/json" }), Cookie: await sessionCookie(), ...init.headers } });
-
 /** The full Set-Cookie line for `name`, if the response sets it. */
 export const setCookie = (r: Response, name: string) => r.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
 export const cookieValue = (line: string | undefined) => line?.slice(line.indexOf("=") + 1).split(";")[0];

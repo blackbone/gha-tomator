@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { authed, mockGitHub } from "./helpers";
+import { authed } from "./authed";
+import { mockGitHub } from "./helpers";
 
 const DISPATCH = "POST https://api.github.com/repos/octo/repo/actions/workflows/ci.yml/dispatches";
 const dispatch = (body: unknown) => authed("/api/r/octo/repo/dispatch", { method: "POST", body: JSON.stringify(body) });
