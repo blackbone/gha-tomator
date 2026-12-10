@@ -7,19 +7,16 @@ export const FIELDS: { field: EditField; value: (j: JobInfo) => string | undefin
   { field: "timeout-minutes", value: (j) => j.timeout },
 ];
 
-export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
-
 /** `branch:path` file key → its parts (git refs cannot contain `:`). */
 export const splitFileKey = (fk: string) => {
   const i = fk.indexOf(":");
   return { branch: fk.slice(0, i), path: fk.slice(i + 1) };
 };
 
-/** Why a field (or `needs`) of the job can't be edited from the panel, or undefined when it can. */
-export function blockReason(job: JobInfo, field: EditField | "needs", { readonly, canWrite }: { readonly: boolean; canWrite: boolean }) {
+/** Why a field of the job can't be edited from the panel, or undefined when it can. */
+export function blockReason(job: JobInfo, field: EditField, { readonly, canWrite }: { readonly: boolean; canWrite: boolean }) {
   if (readonly) return "read-only file: only ci workflows can be edited";
   if (!canWrite) return "write access required";
-  if (job.uses && (field === "runs-on" || field === "timeout-minutes")) return "not allowed with uses";
   const locked = job.locked[field] ?? job.locked.job;
   return locked && `${locked}: edit in the YAML tab`;
 }
@@ -28,15 +25,8 @@ export function blockReason(job: JobInfo, field: EditField | "needs", { readonly
 export function readonlyFacts(job: JobInfo): string[] {
   return [
     job.uses && `uses: ${job.uses}`,
-    job.matrix && (job.matrix.kind === "static" ? `matrix: ${plural(job.matrix.size, "combination")}` : "matrix: dynamic"),
+    job.matrix && (job.matrix.kind === "static" ? `matrix: ${job.matrix.size} combinations` : "matrix: dynamic"),
     job.concurrency && "concurrency: set",
-    `steps: ${job.steps ?? "set"} · env: ${job.env ?? "set"}`,
+    `steps: ${job.steps} · env: ${job.env}`,
   ].filter((x): x is string => !!x);
-}
-
-/** Commit an input draft through `set` (false = rejected) and return what the input should show. */
-export function commitDraft(draft: string, value: string, set: (v: string) => boolean): string {
-  const v = draft.trim();
-  if (v === value) return value;
-  return set(v) ? v : value;
 }

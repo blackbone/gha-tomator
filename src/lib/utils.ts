@@ -17,6 +17,7 @@ export function dur(from?: string | null, to?: string | null, now = Date.now()) 
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(r).padStart(2, "0")}` + (to ? "" : "…");
 }
+export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 export const short = (sha?: string | null, n = 8) => (sha ? sha.slice(0, n) : "—");
 export function bytes(n: number) {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`;
