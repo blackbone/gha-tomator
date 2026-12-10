@@ -28,7 +28,8 @@ describe("CI workflow", () => {
   it("checks out the triggering SHA-256 commit without persisting the token", () => {
     const checkout = steps[0]?.run ?? "";
     expect(checkout).toContain("git init -q --object-format=sha256");
-    expect(checkout).toContain('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+    expect(checkout).toContain("--depth=50");
+    expect(checkout).toContain('git checkout -q --detach "$GITHUB_SHA" ||');
     expect(checkout).not.toMatch(/git config|remote add/);
     expect(steps.some((s) => s.uses?.startsWith("actions/checkout@"))).toBe(false);
   });
