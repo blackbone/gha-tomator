@@ -8,7 +8,7 @@ import { useMe } from "@/features/auth/auth";
 import { cn, short } from "@/lib/utils";
 import { validateWorkflow, validateWorkflowFull, type Issue, type IssueKind } from "@/lib/yaml/validate";
 import { Diff } from "./Diff";
-import { CI, LAYOUT_PATH } from "./model";
+import { CI, fileKey, LAYOUT_PATH } from "./model";
 import { compareUrl, defaultMessage, outcomeOf, publishBody, rebaseAll, type Conflict, type Outcome } from "./publish-lib";
 import { useEditor, type ChangedFile, type EditorStore } from "./store";
 
@@ -41,7 +41,10 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
   const [mode, setMode] = useState<PublishBody["mode"]>("commit");
   const [message, setMessage] = useState(() => (changed.length ? defaultMessage(changed) : ""));
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  // each with the text the rebase left in the file: a conflict counts as resolved once that text is changed (or kept explicitly)
+  const [conflicts, setConflicts] = useState<(Conflict & { text: string })[]>([]);
+  const texts = useEditor(store, (s) => s.texts);
+  const unresolved = conflicts.filter((c) => texts[fileKey({ branch: CI, path: c.path })] === c.text);
   const [busy, setBusy] = useState<"write" | "rebase" | "reload" | null>(null);
   const [error, setError] = useState<unknown>(null);
 
@@ -65,24 +68,31 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
     run("write", async () => {
       setOutcome(null);
       setConflicts([]);
+      const sent = store.getState().texts;
       const o = await api<PublishResult>(`${base}/publish`, { method: "POST", body: publishBody(changed, baseHead, mode, message) }).then(
         (result) => outcomeOf({ result }),
         (error) => outcomeOf({ error }),
       );
       setOutcome(o);
-      if (o.kind === "done") store.reset(await fetchTree());
+      // edits made meanwhile (screen left by browser back) are newer than what was written: keep them
+      if (o.kind !== "done" || store.getState().texts !== sent) return;
+      // drop the written edits first: a failed reload must not leave them to be published twice
+      store.reset(store.getState().tree!);
+      store.reset(await fetchTree());
     });
 
   const rebaseEdits = () =>
     run("rebase", async () => {
+      const sent = store.getState().texts;
       const fresh = await fetchTree();
       if (!fresh.baseHead) throw new Error(`Branch ${CI} no longer exists.`);
       const from = store.editBase();
       // restored edits were made on an older ci: rebase them from the files as they were there, not from the current ones
       const files = from && from !== baseHead ? await Promise.all(changed.map(async (f) => (f.path === LAYOUT_PATH ? f : { ...f, before: await fileAt(f.path, from) }))) : changed;
       const r = rebaseAll(files, fresh);
+      if (store.getState().texts !== sent) throw new Error("Edits changed during the rebase; rebase again.");
       store.rebase(r.tree, r.texts);
-      setConflicts(r.conflicts);
+      setConflicts(r.conflicts.map((c) => ({ ...c, text: r.texts[fileKey({ branch: CI, path: c.path })]! })));
       setOutcome(null);
     });
 
@@ -103,6 +113,8 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
       ? "No changes"
       : restored || stale
         ? "Rebase the edits first"
+        : unresolved.length
+          ? "Resolve the rebase conflicts first"
         : issues === null
           ? "Validating…"
           : errors
@@ -120,7 +132,10 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
   return (
     <main className="flex-1 flex flex-col min-h-0">
       <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-border-soft">
-        <Link to="." className="text-[13px]">← Back to graph</Link>
+        {/* leaving while Write or Rebase runs would let their result overwrite edits made on the graph */}
+        <Link to="." aria-disabled={!!busy || undefined} tabIndex={busy ? -1 : undefined} className={cn("text-[13px]", busy && "pointer-events-none opacity-50")}>
+          ← Back to graph
+        </Link>
         <h1 className="text-[15px] font-semibold m-0">Publish to {CI}</h1>
         <span className="mono text-[12px] text-fg-muted">
           {changed.map((f) => f.path).join(" · ") || "no changes"} · base <span title={baseHead}>{short(baseHead, 7)}</span>
@@ -176,14 +191,15 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
           </Alert>
         )}
         {!!error && <Alert><ErrorText error={error} /></Alert>}
-        {conflicts.length > 0 && (
+        {unresolved.length > 0 && (
           <Alert kind="warn">
-            Rebased with conflicts: your text was kept in these files, fix them in the YAML tab.
+            Rebased with conflicts: your text was kept in these files and would overwrite the new {CI} changes in them. Fix them in the YAML tab, or keep your text.
             <ul className="m-0 mt-1 pl-5 mono text-[12px]">
-              {conflicts.map((c) => (
+              {unresolved.map((c) => (
                 <li key={c.path}>{c.path}: {c.conflict === "deleted" ? `deleted in ${CI}, will be created again` : `${CI} changed the same lines`}</li>
               ))}
             </ul>
+            <Button size="sm" className="mt-2" onClick={() => setConflicts([])}>Keep my text</Button>
           </Alert>
         )}
       </div>

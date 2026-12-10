@@ -37,7 +37,7 @@ const writable = { isPending: false, isError: false, data: { permissions: { push
 
 function show(path = "/acme/app/editor") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createMemoryRouter([{ path: "/:owner/:repo/editor", element: <Editor />, children: [{ index: true, element: null }, { path: "publish", element: null }] }], { initialEntries: [path] });
+  const router = createMemoryRouter([{ path: "/:owner/:repo/editor", element: <Editor />, children: [{ path: "publish", element: null }] }], { initialEntries: [path] });
   render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
   return router;
 }
@@ -258,6 +258,50 @@ describe("Publish screen", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Rebase edits onto e90b3d2" }));
     expect(await screen.findByText(/ci changed the same lines/)).toBeTruthy();
     expect(m.store!.getState().texts[B]).toBe(EDITED);
+    // the kept text would revert the upstream change: no Write until it is changed or kept explicitly
+    await vi.waitFor(() => expect(screen.getByText("Resolve the rebase conflicts first")).toBeTruthy());
+    expect(write().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Keep my text" }));
+    expect(screen.queryByText(/ci changed the same lines/)).toBeNull();
+    await vi.waitFor(() => expect(write().disabled).toBe(false));
+  });
+
+  it("treats a conflict as resolved once its text changes", async () => {
+    const { ApiError } = await import("@/api/client");
+    publish.mockRejectedValue(new ApiError(409, { error: "stale", head: NEW }));
+    await open();
+    fireEvent.click(write());
+    fresh = at(NEW, VALID.replace("echo lint", "echo theirs"));
+    fireEvent.click(await screen.findByRole("button", { name: "Rebase edits onto e90b3d2" }));
+    await screen.findByText(/ci changed the same lines/);
+    act(() => void m.store!.setText(B, VALID.replace("echo lint", "echo merged")));
+    expect(screen.queryByText(/ci changed the same lines/)).toBeNull();
+    expect(screen.queryByText("Resolve the rebase conflicts first")).toBeNull();
+  });
+
+  it("disables Back to graph while a write runs", async () => {
+    let finish!: (v: unknown) => void;
+    publish.mockReturnValue(new Promise((r) => (finish = r)));
+    await open();
+    fireEvent.click(write());
+    const back = screen.getByText("← Back to graph");
+    expect(back.getAttribute("aria-disabled")).toBe("true");
+    expect(back.className).toContain("pointer-events-none");
+    fresh = at(NEW, EDITED);
+    await act(async () => finish({ mode: "commit", oid: NEW, url: "https://github.com/acme/app/commit/e90b3d2" }));
+    await vi.waitFor(() => expect(screen.getByText("← Back to graph").getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("drops the written edits even when reloading ci-tree fails", async () => {
+    publish.mockResolvedValue({ mode: "pr", url: "https://github.com/acme/app/pull/7", number: 7, branch: "ci-edit/bb-1" });
+    await open();
+    m.api.mockImplementation((path: string, init?: { body?: unknown }) => (path.endsWith("/publish") ? publish(init?.body) : Promise.reject(new Error("reload failed"))));
+    fireEvent.click(write());
+    expect(await screen.findByText("reload failed")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "pull request #7" })).toBeTruthy();
+    expect(sessionStorage.getItem("gk:editor:acme/app")).toBeNull();
+    expect(m.store!.dirty()).toBe(false);
+    expect(write().disabled).toBe(true);
   });
 
   it("on 409 protected offers a pull request and keeps the message", async () => {

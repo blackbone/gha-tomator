@@ -1,7 +1,9 @@
+import { memo } from "react";
 import { structuredPatch } from "diff";
 import { cn } from "@/lib/utils";
 
-export function Diff({ path, before, after }: { path: string; before: string; after: string | null }) {
+/** Memoized: the publish screen re-renders on every keystroke in the commit message. */
+export const Diff = memo(function Diff({ path, before, after }: { path: string; before: string; after: string | null }) {
   const p = structuredPatch(path, path, before, after ?? "", "", "", { context: 3 });
   const count = (c: string) => p.hunks.reduce((n, h) => n + h.lines.filter((l) => l[0] === c).length, 0);
   return (
@@ -27,4 +29,4 @@ export function Diff({ path, before, after }: { path: string; before: string; af
       </pre>
     </div>
   );
-}
+});
