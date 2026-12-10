@@ -1,3 +1,4 @@
+import { parseDocument } from "yaml";
 import { parseWorkflow, type JobInfo } from "./workflow";
 
 /** First cycle found in a needs graph, as a list of job ids (closed: first === last), or null. */
@@ -83,6 +84,12 @@ export function validateWorkflow(path: string, text: string): Issue[] {
 export async function validateWorkflowFull(path: string, text: string): Promise<Issue[]> {
   const p = parseWorkflow(text);
   if (!p.ok) return [{ path, message: p.error }];
+  // The schema parser expands aliases itself (an alias bomb takes seconds): let yaml's alias-count guard refuse it first.
+  try {
+    parseDocument(text).toJS();
+  } catch (e) {
+    return [{ path, message: (e as Error).message }];
+  }
   // Loaded on demand: the parser and its schema JSON stay out of the main bundle.
   const { parseWorkflow: parseSchema, NoOperationTraceWriter } = await import("@actions/workflow-parser");
   const { context } = parseSchema({ name: path, content: text }, new NoOperationTraceWriter());

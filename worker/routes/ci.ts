@@ -52,8 +52,9 @@ export const ci = new Hono<HonoEnv>()
     const body = p.data;
     const bad = validatePaths(body.files.map((f) => f.path));
     if (bad) return c.json({ error: "path not allowed", message: bad }, 400);
+    // Sequential with early exit: schema parsing is sync CPU work, and a bad file stops the rest.
     for (const f of body.files) {
-      const err = f.content === null ? null : serverValidate(f.path, f.content);
+      const err = f.content === null ? null : await serverValidate(f.path, f.content);
       if (err) return c.json({ error: "invalid", message: err }, 422);
     }
     const login = c.get("session").login;
