@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ChevronRight, ChevronDown } from "lucide-react";
-import { api, ApiError, errorText } from "@/api/client";
+import { api, ApiError } from "@/api/client";
+import { ErrorText } from "@/components/ErrorText";
 import type { Job, RunDetail } from "@/api/types";
 import { Page } from "@/components/Layout";
 import { Alert, Empty, Section } from "@/components/ui";
@@ -64,7 +65,7 @@ export function RunCard() {
   const result = useQuery({ queryKey: ["run-result", owner, repo, id], queryFn: () => api<{ result: Record<string, unknown> | null; error?: string }>(`${base}/runs/${id}/result`), enabled: done, staleTime: Infinity, retry: false });
 
   if (q.isPending) return <Page wide><div className="text-fg-muted">{q.failureCount ? "Creating run… waiting for GitHub to list it" : "Loading…"}</div></Page>;
-  if (q.isError || !run) return <Page wide><Alert>{errorText(q.error)}</Alert></Page>;
+  if (q.isError || !run) return <Page wide><Alert><ErrorText error={q.error} /></Alert></Page>;
   const ci = ciSha(run);
 
   return (
@@ -94,7 +95,7 @@ export function RunCard() {
           {!done ? <span className="text-fg-subtle">after completion</span>
             : result.isPending ? <span className="text-fg-subtle">loading…</span>
             : result.data?.result ? <span className="mono text-[13px] truncate" title={JSON.stringify(result.data.result)}>{"version" in result.data.result ? String(result.data.result.version) : JSON.stringify(result.data.result)}</span>
-            : <span className="text-fg-subtle">{result.data?.error ?? (result.isError ? errorText(result.error) : "no result artifact")}</span>}
+            : <span className="text-fg-subtle">{result.data?.error ?? (result.isError ? <ErrorText error={result.error} /> : "no result artifact")}</span>}
           <span className="text-xs text-fg-subtle">result.json artifact</span>
         </div>
       </section>
