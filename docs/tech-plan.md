@@ -1,234 +1,241 @@
-# Технический план: публичная панель GitHub Actions
+# Technical plan: public GitHub Actions panel
 
-Дополняет [spec.md](spec.md). Только план: кода и запусков CI нет.
+Complements [spec.md](spec.md). Full scope, no MVP split. Plan only: no code, no CI runs.
 
-## 1. Архитектура
+## 1. Architecture
 
 ```
-Browser ── same origin ──► Cloudflare Worker (один деплой)
-  React SPA (static assets)     ├─ /assets, /*  → SPA (index.html fallback)
-  TanStack Query (кеш в памяти) ├─ /auth/*      → вход, callback, выход
-                                └─ /api/*       → Hono, типизированные маршруты → api.github.com
+Browser ── same origin ──► Cloudflare Worker (single deploy)
+  React SPA (static assets)       ├─ /assets, /*  → SPA (index.html fallback)
+  TanStack Query (in-memory cache)├─ /auth/*      → sign-in, callback, sign-out
+                                  └─ /api/*       → Hono, typed routes → api.github.com
 ```
 
-- Один домен, один Worker: Static Assets + Hono API. Без SSR, без микросервисов.
-- Своего состояния нет: ни БД, ни KV, ни очередей. Сессия целиком в зашифрованной cookie.
-- Публичный сайт ≠ публичный доступ: каждый запрос к GitHub идёт с user token владельца cookie.
-- Все вызовы GitHub только через Worker, потому что токен не попадает в JS. Worker — набор явных маршрутов, не прокси.
+- One domain, one Worker: Static Assets + Hono API. No SSR, no microservices.
+- No state of our own: no DB, no KV, no queues. The session lives entirely in an encrypted cookie.
+- Public site ≠ public access: every GitHub request uses the cookie owner's user token.
+- All GitHub calls go through the Worker, because the token never reaches JS. The Worker is a set of explicit routes, not a proxy.
 
-### Что делает фронтенд, а что Worker
+### Frontend vs Worker
 
-| Фронтенд (без сервера) | Worker (stateless) |
+| Frontend (no server) | Worker (stateless) |
 |---|---|
-| Роутинг, UI, тема | OAuth callback: обмен `code` + `code_verifier` на токен (нужен client secret) |
-| Разбор YAML, граф, точечный патч, diff | Шифрование и проверка сессии |
-| Валидация workflow, поиск циклов | Вызовы GitHub с user token по белому списку маршрутов |
-| Расписание polling, ETag в памяти | Проверка допустимых ref/путей при записи, повторная валидация |
-| Построение формы dispatch | CSRF, rate limit, `Cache-Control: private, no-store` |
+| Routing, UI, theme | OAuth callback: exchange `code` + `code_verifier` for a token (needs the client secret) |
+| YAML parsing, graph, in-place patch, diff | Session encryption and verification |
+| Workflow validation, cycle detection | GitHub calls with the user token, allowlisted routes only |
+| Polling schedule, in-memory ETags | Ref/path checks on write, re-validation |
+| Building the dispatch form | CSRF, rate limit, `Cache-Control: private, no-store` |
 
-## 2. Стек
+## 2. Stack
 
-| Слой | Выбор | Примечание |
+| Layer | Choice | Note |
 |---|---|---|
-| Язык | TypeScript strict | `noUncheckedIndexedAccess` |
-| Сборка | Vite, pnpm | один пакет |
+| Language | TypeScript strict | `noUncheckedIndexedAccess` |
+| Build | Vite, pnpm | single package |
 | UI | React, React Router, TanStack Query | |
-| Стили | Tailwind, shadcn/ui, Lucide | dark по умолчанию, светлая по переключателю, без анимаций |
-| Граф | React Flow (`@xyflow/react`), авто-раскладка elkjs или dagre | canvas можно взять из [workflow-editor](https://github.com/timoa/workflow-editor) (MIT), YAML-экспорт оттуда не брать |
-| YAML | `yaml` (eemeli) | парсинг с диапазонами узлов, патч по исходному тексту |
-| Валидация | `@actions/workflow-parser` | схема workflow; ацикличность и ссылки `needs` — свой код |
-| Diff | `diff` (jsdiff) + свой рендер | unified, построчно |
-| YAML-вкладка | CodeMirror 6 | легче Monaco |
-| API | Hono на Workers, Zod | |
-| GitHub-клиент | `@octokit/core` + `@octokit/plugin-rest-endpoint-methods` + `@octokit/graphql` | работают на `fetch`. Совместимость с Workers проверить в спайке (Ф0). Запасной вариант: тонкая обёртка на `fetch`. |
-| Тесты | Vitest (логика, YAML-патчи, Worker-маршруты через `@cloudflare/vitest-pool-workers`), Playwright (сценарии) | |
+| Styles | Tailwind, shadcn/ui, Lucide | dark by default, light via toggle, no animations |
+| Graph | React Flow (`@xyflow/react`), auto-layout with elkjs or dagre | canvas can come from [workflow-editor](https://github.com/timoa/workflow-editor) (MIT); don't take its YAML export |
+| YAML | `yaml` (eemeli) | parsing with node ranges, patching the source text |
+| Validation | `@actions/workflow-parser` | workflow schema; acyclic `needs` and references are our own code |
+| Diff | `diff` (jsdiff) + own renderer | unified, line-based |
+| YAML tab | CodeMirror 6 | lighter than Monaco |
+| API | Hono on Workers, Zod, fflate (unzip `result` artifact) | |
+| GitHub client | `@octokit/core` + `@octokit/plugin-rest-endpoint-methods` + `@octokit/graphql` | `fetch`-based. Verify Workers compatibility in the spike (P0). Fallback: a thin `fetch` wrapper. |
+| Tests | Vitest (logic, YAML patches, Worker routes via `@cloudflare/vitest-pool-workers`), Playwright (flows) | |
 
-## 3. Структура проекта
+## 3. Project layout
 
 ```
 /
   src/                       # SPA
     main.tsx  router.tsx
-    api/                     # fetch-клиент, ключи запросов, ETag-кеш
+    api/                     # fetch client, query keys, ETag cache
     features/
-      auth/                  # вход, экран «App не установлена»
+      auth/                  # sign-in, "App not installed" screen
       repos/                 # repo picker
-      checks/                # Проверки по ветке/SHA
-      runs/                  # список прогонов, карточка run
-      dispatch/              # форма из inputs
-      editor/                # полотно, панель свойств, YAML, diff, публикация
+      checks/                # Checks by branch/SHA
+      runs/                  # run list, run card
+      dispatch/              # form from inputs
+      editor/                # canvas, properties panel, YAML, diff, publish
     lib/
       yaml/                  # parse.ts patch.ts graph.ts validate.ts cycles.ts
-      poll.ts                # интервалы, backoff
+      poll.ts                # intervals, backoff
     components/ui/           # shadcn
   worker/
     index.ts                 # Hono app, assets fallback
     auth.ts                  # /auth/login, /auth/callback, /auth/logout
     session.ts               # AES-GCM seal/unseal cookie
-    gh.ts                    # фабрика Octokit на запрос, маппинг ошибок, Retry-After
-    guard.ts                 # CSRF, rate limit, проверки ref/path
+    gh.ts                    # per-request Octokit factory, error mapping, Retry-After
+    guard.ts                 # CSRF, rate limit, ref/path checks
     routes/
       repos.ts checks.ts runs.ts dispatch.ts files.ts publish.ts
   shared/
-    schemas.ts               # Zod: входы API и формы ответов
+    schemas.ts               # Zod: API inputs and response shapes
   e2e/                       # Playwright
   wrangler.jsonc
 ```
 
 ## 4. API (same-origin, `/api`)
 
-Все ответы `Cache-Control: private, no-store`. Входы валидируются Zod. `:owner/:repo` проверяется по формату. Доступ проверяет GitHub.
+All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:owner/:repo` checked for format. Access is checked by GitHub.
 
-| Метод и путь | GitHub | Примечание |
+| Method and path | GitHub | Note |
 |---|---|---|
 | `GET /api/me` | `GET /user` | login, avatar |
-| `GET /api/installations` | `GET /user/installations` | пагинация |
-| `GET /api/installations/:id/repos?page=` | `GET /user/installations/{id}/repositories` | включает `permissions` |
+| `GET /api/installations` | `GET /user/installations` | paginated |
+| `GET /api/installations/:id/repos?page=` | `GET /user/installations/{id}/repositories` | includes `permissions` |
 | `GET /api/r/:o/:r/branches?q=` | `GET /repos/{o}/{r}/branches` | |
 | `GET /api/r/:o/:r/commit/:ref` | `GET /repos/{o}/{r}/commits/{ref}` | ref → SHA |
 | `GET /api/r/:o/:r/checks/:sha` | `.../commits/{sha}/check-runs`, `.../status` | ETag |
 | `GET /api/r/:o/:r/runs?head_sha=&workflow=&branch=` | `GET /repos/{o}/{r}/actions/runs` | ETag |
-| `GET /api/r/:o/:r/runs/:id` | `.../actions/runs/{id}` + `/jobs` + `/artifacts` | один ответ, ETag по каждой части |
+| `GET /api/r/:o/:r/runs/:id` | `.../actions/runs/{id}` + `/jobs` + `/artifacts` | one response, ETag per part |
+| `GET /api/r/:o/:r/runs/:id/result` | `.../runs/{id}/artifacts?name=result` → `.../artifacts/{aid}/zip` (redirect) | Worker unzips (fflate), returns `result.json` (≤ 64 KB). Cache-able per run once completed, still `private`. |
+| `GET /api/r/:o/:r/last-run` | `.../actions/runs?per_page=1` | for the repo list, called only for visible rows |
 | `GET /api/r/:o/:r/workflows` | `.../actions/workflows` | |
-| `GET /api/r/:o/:r/file?ref=&path=` | `GET /repos/{o}/{r}/contents/{path}?ref=` | сырой текст + blob SHA. Для редактора также HEAD `ci`. |
-| `POST /api/r/:o/:r/dispatch` | `POST .../workflows/{id}/dispatches` | `X-GitHub-Api-Version: 2026-03-10`, отдаёт `workflow_run_id` |
-| `POST /api/r/:o/:r/publish` | GraphQL `createCommitOnBranch` (+ REST `git/refs`, `pulls` для PR) | см. §8 |
+| `GET /api/r/:o/:r/file?ref=&path=` | `GET /repos/{o}/{r}/contents/{path}?ref=` | raw text + blob SHA |
+| `GET /api/r/:o/:r/ci-tree` | GraphQL: `ci` HEAD + all `.github/workflows/*` and `.github/ci-graph.json` from `ci`, entry files from `master`/`release` | one request for the whole graph |
+| `POST /api/r/:o/:r/dispatch` | `POST .../workflows/{id}/dispatches` | `X-GitHub-Api-Version: 2026-03-10`, returns `workflow_run_id` |
+| `POST /api/r/:o/:r/publish` | GraphQL `createCommitOnBranch` (+ REST `git/refs`, `pulls` for PR) | see §8 |
 
-ETag: клиент хранит ETag по ключу запроса в памяти и шлёт `If-None-Match`. Worker пробрасывает заголовок в GitHub и 304 обратно. 304 не тратит primary rate limit.
+ETag: the client keeps ETags per query key in memory and sends `If-None-Match`. The Worker forwards the header to GitHub and passes the 304 back. A 304 doesn't count against the primary rate limit.
 
-## 5. Вход и сессия
+## 5. Sign-in and session
 
-### 5.1 Поток
+### 5.1 Flow
 
-1. `GET /auth/login` → Worker генерирует `state` и `code_verifier`. Кладёт их в cookie `__Host-oauth` (AES-GCM, `HttpOnly; Secure; SameSite=Lax; Max-Age=600`). Редирект на `github.com/login/oauth/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256`.
-2. `GET /auth/callback?code&state` → сверка `state` с cookie, обмен `code` + `code_verifier` + `client_secret` на токен. Удаление `__Host-oauth`.
-3. Worker создаёт `__Host-s` = AES-GCM(`{tok, exp, uid, login}`) с ключом `SESSION_KEY`. Атрибуты: `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=exp-now-60`. Refresh token отбрасывается.
-4. Редирект в SPA. SPA вызывает `/api/me`.
-5. `POST /auth/logout` → отзыв токена (`DELETE /applications/{client_id}/token`, basic auth client id/secret), очистка cookie.
+1. `GET /auth/login` → the Worker generates `state` and `code_verifier`, puts them in cookie `__Host-oauth` (AES-GCM, `HttpOnly; Secure; SameSite=Lax; Max-Age=600`), redirects to `github.com/login/oauth/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256`.
+2. `GET /auth/callback?code&state` → check `state` against the cookie, exchange `code` + `code_verifier` + `client_secret` for a token. Delete `__Host-oauth`.
+3. The Worker sets `__Host-s` = AES-GCM(`{tok, exp, uid, login}`) with key `SESSION_KEY`. Attributes: `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=exp-now-60`. The refresh token is discarded.
+4. Redirect to the SPA. The SPA calls `/api/me`.
+5. `POST /auth/logout` → revoke the token (`DELETE /applications/{client_id}/token`, basic auth with client id/secret), clear the cookie.
 
-### 5.2 Жизненный цикл
+### 5.2 Lifecycle
 
-- Сессия ≤ 8 ч (срок токена). Истекла или GitHub вернул 401 → Worker чистит cookie и отдаёт 401, SPA показывает «Войти снова».
-- Ротация `SESSION_KEY` инвалидирует все сессии. Это допустимо.
-- Токен и секреты не логируются. В логах Worker нет заголовков `Authorization`/`Cookie`.
-- В App включены expiring user tokens. Installation token и private key App в Worker не нужны.
+- Session ≤ 8 h (token lifetime). Expired, or GitHub returned 401 → the Worker clears the cookie and returns 401, the SPA shows "Sign in again".
+- Rotating `SESSION_KEY` invalidates all sessions. Acceptable.
+- Tokens and secrets are never logged. Worker logs contain no `Authorization`/`Cookie` headers.
+- Expiring user tokens are enabled in the App. The Worker needs neither installation tokens nor the App private key.
 
-### 5.3 Защита
+### 5.3 Protection
 
-- CSRF: мутации (`POST`) требуют совпадения `Origin` с собственным origin и заголовок `X-Requested-With: githubkins`. `SameSite=Lax` + обязательный JSON (`Content-Type: application/json`) дают preflight для кросс-доменных попыток.
-- Rate limit: Workers Rate Limiting binding. По `uid` для `/api/*`, по IP для `/auth/*`. Отдельный жёсткий лимит на `dispatch` и `publish`.
-- Нет произвольного прокси: только маршруты из §4, URL к GitHub строятся на сервере.
-- Нет общего кеша: `Cache-Control: private, no-store`, Cache API не используем.
-- CSP: `default-src 'self'`, картинки с `avatars.githubusercontent.com`.
+- CSRF: mutations (`POST`) require `Origin` to match our own origin and the header `X-Requested-With: githubkins`. `SameSite=Lax` + mandatory JSON (`Content-Type: application/json`) force a preflight on cross-origin attempts.
+- Rate limit: Workers Rate Limiting binding. By `uid` for `/api/*`, by IP for `/auth/*`. A separate hard limit for `dispatch` and `publish`.
+- No arbitrary proxy: only the routes in §4; GitHub URLs are built on the server.
+- No shared cache: `Cache-Control: private, no-store`, no Cache API.
+- CSP: `default-src 'self'`, images from `avatars.githubusercontent.com`.
 
-## 6. Матрица прав GitHub App
+## 6. GitHub App permission matrix
 
-| Permission | Уровень | Используют маршруты |
+| Permission | Level | Used by routes |
 |---|---|---|
 | Metadata | read | installations, repos, branches |
-| Contents | write | file (read), publish (write), refs для PR |
-| Workflows | write | publish любых `.github/workflows/*` |
+| Contents | write | file (read), publish (write), refs for PR |
+| Workflows | write | publish of any `.github/workflows/*` |
 | Actions | write | runs, workflows (read), dispatch (write) |
 | Checks | read | checks |
 | Commit statuses | read | checks |
-| Pull requests | write | publish в режиме PR |
+| Pull requests | write | publish in PR mode |
 
-| Действие | Минимальная роль user | Отказ GitHub при нехватке |
+| Action | Minimum user role | GitHub refusal when missing |
 |---|---|---|
-| Чтение | read | 404 (private) / 403 |
+| Read | read | 404 (private) / 403 |
 | Dispatch | write | 403/404 |
-| Коммит в `ci` | write + правила `ci` | 403/422 |
-| PR в `ci` | write | 403/422 |
+| Commit to `ci` | write + `ci` rules | 403/422 |
+| PR to `ci` | write | 403/422 |
 
-UI берёт `permissions.push` из списка репо для подсказок. Решение всегда за GitHub на каждом действии.
+The UI uses `permissions.push` from the repo list for hints. GitHub decides on every action.
 
-## 7. Обновление статусов (polling)
+## 7. Status updates (polling)
 
-TanStack Query, без WebSocket и серверного состояния.
+TanStack Query, no WebSocket, no server state.
 
-| Данные | Интервал | Условие |
+| Data | Interval | Condition |
 |---|---|---|
-| Открытый run в `queued`/`in_progress` (+ jobs) | 5–10 с, джиттер | стоп после `completed` |
-| Список прогонов, проверки по SHA | 20–30 с | экран видим |
-| Завершённый run | нет | |
+| Open run in `queued`/`in_progress` (+ jobs) | 5–10 s, jitter | stop after `completed` |
+| Run list, checks by SHA | 20–30 s | screen visible |
+| Build result (`result.json`) | once, after the run is `completed` | |
+| Repo list "last run" | once per visible row | no polling |
+| Completed run | none | |
 
 - `refetchIntervalInBackground: false`, `refetchOnWindowFocus: true`, `refetchOnReconnect: true`.
-- Запрашиваются только данные открытого экрана.
-- ETag на всех GET из §4.
-- 429/403-secondary: Worker отдаёт `Retry-After` (из GitHub или из `x-ratelimit-reset`). Клиент ставит polling на паузу на это время. Без заголовка экспоненциальный backoff от 60 с, потолок 15 мин.
-- UI показывает время последнего успешного обновления. Данные старше 3 интервалов или после ошибки помечены как устаревшие.
-- Логи не стримим: ссылки на GitHub (`html_url` run/job).
-- Бюджет: один активный run ≈ 2 запроса / 7 с ≈ 1000/ч, большая часть 304. Лимит user token 5000/ч.
-- Webhooks + SSE только если замеры покажут, что polling не тянет.
+- Only the open screen's data is fetched.
+- ETag on every GET in §4.
+- 429/403 secondary: the Worker returns `Retry-After` (from GitHub or from `x-ratelimit-reset`). The client pauses polling for that long. Without the header: exponential backoff from 60 s, capped at 15 min.
+- The UI shows the time of the last successful refresh. Data older than 3 intervals, or after an error, is marked stale.
+- No log streaming: links to GitHub (`html_url` of run/job).
+- Budget: one active run ≈ 2 requests / 7 s ≈ 1000/h, mostly 304s. User token limit 5000/h.
+- Webhooks + SSE only if measurements show polling can't keep up.
 
-После dispatch SPA сразу открывает `/:owner/:repo/runs/:workflow_run_id`. Пока run ещё не виден в API (404 первые секунды), карточка показывает «создаётся» и повторяет GET с backoff. POST dispatch автоматически не повторяется никогда.
+After dispatch the SPA immediately opens `/:owner/:repo/runs/:workflow_run_id`. While the run isn't visible in the API yet (404 for the first seconds), the card shows "creating" and retries the GET with backoff. The dispatch POST is never retried automatically.
 
-## 8. Запись в CI
+## 8. Writing to CI
 
-### 8.1 Клиент
+### 8.1 Client
 
-1. Загрузка: `file?ref=ci&path=...` → текст + `baseHead` (SHA HEAD `ci`).
-2. Правки графа → точечный патч исходного текста по диапазонам узлов (`yaml` с `keepSourceTokens`). Добавление `needs` — вставка строки с отступом соседних ключей job. Удаление последней зависимости — удаление строки `needs`. Остальной текст не трогается. Нет правок → исходная строка без сериализации.
-3. Перед публикацией: валидация (`@actions/workflow-parser` + циклы + ссылки) и unified diff.
+1. Load: `ci-tree` → texts of all files + `baseHead` (`ci` HEAD SHA).
+2. Graph edits → in-place patch of the source text by node ranges (`yaml` with `keepSourceTokens`). Adding `needs` inserts a line with the indentation of the job's sibling keys. Removing the last dependency removes the `needs` line. A new job is a text block at the end of `jobs:` with the sibling jobs' indentation. Deleting a job cuts its range (with leading comments) and cleans up `needs`. Everything else is untouched. No edits → the original string, no serialization.
+3. Cross-file graph: entry files are parsed only for `uses: {owner}/{repo}/.github/workflows/<file>@ci` edges → the file's frame. Layout: elkjs with file groups; coordinates from `ci-graph.json` if present.
+4. Before publishing: validation (`@actions/workflow-parser` + cycles + references) and unified diff.
 
-### 8.2 Сервер (`POST /publish`)
+### 8.2 Server (`POST /publish`)
 
-Вход (Zod): `{ path, content, baseHead, mode: "commit" | "pr", message }`.
+Input (Zod): `{ files: [{ path, content | null }], baseHead, mode: "commit" | "pr", message }`. `null` = delete the file.
 
-1. Проверка: `path` ∈ `.github/workflows/*.y(a)ml`, размер ≤ лимита, YAML парсится, `needs` ацикличен. Целевая ветка вычисляется на сервере: `ci` или `ci-edit/<login>-<ts>`. Клиент ref не передаёт.
-2. `mode=commit`: GraphQL `createCommitOnBranch` с `branch: ci`, `expectedHeadOid: baseHead`, `fileChanges.additions[{path, contents: base64}]`. Если HEAD ≠ `baseHead`, GitHub отклоняет мутацию, Worker отдаёт `409 stale` с актуальным HEAD.
-3. Отказ из-за правил ветки → `409 protected`, SPA предлагает PR.
-4. `mode=pr`: `POST git/refs` создаёт `ci-edit/...` от `baseHead` → `createCommitOnBranch` в неё → `POST pulls` base `ci`. Ответ: URL PR.
-5. Коммиты подписываются GitHub и авторизуются пользователем.
+1. Checks: each `path` ∈ `.github/workflows/*.y(a)ml` or `.github/ci-graph.json`, size ≤ limit, YAML parses, `needs` is acyclic. The target branch is computed on the server: `ci` or `ci-edit/<login>-<ts>`. The client never passes a ref.
+2. `mode=commit`: GraphQL `createCommitOnBranch` with `branch: ci`, `expectedHeadOid: baseHead`, `fileChanges.additions[{path, contents: base64}]` and `deletions[{path}]`, all files in one commit. If HEAD ≠ `baseHead`, GitHub rejects the mutation and the Worker returns `409 stale` with the current HEAD.
+3. Refused by branch rules → `409 protected`, the SPA offers a PR.
+4. `mode=pr`: `POST git/refs` creates `ci-edit/...` from `baseHead` → `createCommitOnBranch` into it → `POST pulls` with base `ci`. Response: PR URL.
+5. Commits are signed by GitHub and authored by the user.
 
-Почему не Contents API `PUT`: он сверяет только blob SHA файла, не HEAD ветки. Ветка могла сдвинуться другими файлами (например, скрипт, от которого зависит workflow). `expectedHeadOid` даёт проверку всей ветки.
+Why not the Contents API `PUT`: it only checks the file's blob SHA, not the branch HEAD. The branch could have moved through other files (e.g. a script the workflow depends on). `expectedHeadOid` checks the whole branch.
 
-### 8.3 Спайк на тестовом репо (до реализации, Ф0)
+### 8.3 Spike on a test repo (before implementation, P0)
 
-- `createCommitOnBranch` с user token App: запись в `.github/workflows/*` при Workflows:write. Отказ без него. Отказ при устаревшем `expectedHeadOid`. Форма ошибок.
-- Запрет прямого пуша ruleset'ом на `ci`: форма ошибки для перехода к PR.
-- Dispatch: `200` + `workflow_run_id` с версией API 2026-03-10. Два параллельных dispatch дают разные id.
-- `run.referenced_workflows[].sha`, `job.workflow_sha`, формат имён check runs, поведение re-run (spec §10 П1–П7).
-- Octokit-пакеты собираются и работают в Workers.
+- `createCommitOnBranch` with an App user token: writes to `.github/workflows/*` with Workflows:write, refused without it, refused on a stale `expectedHeadOid`. Error shapes.
+- Direct push forbidden by a ruleset on `ci`: error shape for switching to PR.
+- Dispatch: `200` + `workflow_run_id` with API version 2026-03-10. Two parallel dispatches give different ids.
+- `run.referenced_workflows[].sha`, `job.workflow_sha`, check run name format, `result` artifact download from the Worker (spec §10, T1–T8).
+- Octokit packages build and run on Workers.
 
-## 9. Деплой
+## 9. Deploy
 
-- `wrangler.jsonc`: `assets` с `not_found_handling: "single-page-application"`, `main: worker/index.ts`, binding rate limit.
-- Секреты (`wrangler secret put`): `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_KEY` (32 байта, base64).
-- Две среды: `preview` и `production`, у каждой своя GitHub App (свой callback URL).
-- Настройки App: публичная, права из §6, webhooks выключены, expiring tokens включены, callback `https://<domain>/auth/callback`, «Request user authorization during installation» включено.
-- CI самого проекта: `pnpm i --frozen-lockfile`, typecheck, Vitest, Playwright на preview, `wrangler deploy` по тегу.
+- Deploy via Cloudflare Workers Builds: the repo is linked to the Worker in the CF dashboard; build and deploy on push to the production branch, preview deploys for other branches. No manual `wrangler deploy` in CI.
+- `wrangler.jsonc`: `assets` with `not_found_handling: "single-page-application"`, `main: worker/index.ts`, rate limit binding. Build command in CF: `pnpm i --frozen-lockfile && pnpm build`.
+- Worker secrets in the CF dashboard: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_KEY` (32 bytes, base64).
+- Two GitHub Apps: production and preview (own callback URL each). CF preview deploys get a separate domain; its callback is registered in the preview App.
+- App settings: public, permissions from §6, webhooks off, expiring tokens on, callback `https://<domain>/auth/callback`, "Request user authorization during installation" on.
+- The project's own CI (GitHub Actions): typecheck, Vitest, Playwright against the preview URL. It doesn't deploy.
 
-## 10. Порядок реализации
+## 10. Implementation order
 
-| Фаза | Объём | Готово, когда |
+| Phase | Scope | Done when |
 |---|---|---|
-| Ф0 | Спайк §8.3, каркас Vite + Worker + Hono, тема | все П-проверки записаны |
-| Ф1 | Вход: login/callback/logout, сессия, CSRF, rate limit | вход/выход, 401 → повторный вход |
-| Ф2 | Repo picker, экран «App не установлена» | пагинация, deep links |
-| Ф3 | Checks по ветке/SHA, список runs, карточка run, polling | смена статуса видна без перезагрузки |
-| Ф4 | Dispatch: форма из inputs на выбранной ветке, переход по `workflow_run_id` | два параллельных запуска открывают свои run |
-| Ф5 | Редактор: граф, правка `needs` стрелками, панель свойств, YAML-вкладка, валидация, diff | приёмка spec A1–A3 на фикстурах |
-| Ф6 | Publish: commit/PR, stale/protected | spec A4, A7 |
+| P0 | Spike §8.3, Vite + Worker + Hono skeleton, theme | all T-checks recorded |
+| P1 | Sign-in: login/callback/logout, session, CSRF, rate limit | sign-in/out works, 401 → sign in again |
+| P2 | Repo picker, "App not installed" screen | pagination, deep links |
+| P3 | Checks by branch/SHA, run list, run card, polling | status changes visible without reload |
+| P4 | Dispatch: form from inputs on the selected branch, jump via `workflow_run_id` | two parallel runs open their own run |
+| P5 | Editor: graph of all files, `needs` via arrows, add/delete jobs, properties panel, YAML tab, pinned layout, validation, diff | spec A1–A3, A10, A11 pass on fixtures |
+| P6 | Publish: multi-file commit/PR, stale/protected | spec A4, A7 |
 
-## 11. Приёмка (Playwright + тестовый org)
+## 11. Acceptance (Playwright + test org)
 
-| # | Сценарий |
+| # | Scenario |
 |---|---|
-| T1 | Два пользователя с разными правами: каждый видит только свои private repo. Прямой GET чужого repo → 404. |
-| T2 | Read-only пользователь: кнопки запуска и публикации неактивны. Прямой POST dispatch/publish → отказ GitHub, проброшенный как 403/404. |
-| T3 | Смена статуса run видна без перезагрузки в пределах 10 с. |
-| T4 | Два одновременных запуска открывают каждый свой run (`workflow_run_id` разные, карточки разные). |
-| T5 | Устаревший diff: пользователь A открыл файл, B закоммитил в `ci`, A публикует → `409 stale`, коммит B на месте, правки A на экране. |
-| T6 | No-op: открыть и сохранить без правок нельзя, текст патча = исходник побайтно (unit). |
-| T7 | Соединение двух jobs: diff только в `needs` на фикстуре с комментариями, anchors, выражениями, неизвестными полями, `strategy.matrix`, `concurrency` (unit). |
-| T8 | Цикл отклоняется на полотне и на сервере. |
+| E1 | Two users with different permissions: each sees only their own private repos. Direct GET of the other's repo → 404. |
+| E2 | Read-only user: run and publish buttons disabled. Direct POST dispatch/publish → GitHub refusal, passed through as 403/404. |
+| E3 | A run status change is visible without reload within 10 s. |
+| E4 | Two simultaneous runs each open their own run (different `workflow_run_id`, different cards). |
+| E5 | Stale diff: user A opened a file, B committed to `ci`, A publishes → `409 stale`, B's commit intact, A's edits on screen. |
+| E6 | No-op: open and save without edits is impossible; patch output = source byte-for-byte (unit). |
+| E7 | Connecting two jobs: diff only in `needs` on a fixture with comments, anchors, expressions, unknown fields, `strategy.matrix`, `concurrency` (unit). |
+| E8 | A cycle is rejected on the canvas and on the server. |
 
-Unit-фикстуры YAML: anchors/aliases/merge keys, flow-стиль `needs: [a, b]`, block-стиль, `needs: a`, CRLF, отсутствие финального `\n`, комментарии внутри `needs`.
+YAML unit fixtures: anchors/aliases/merge keys, flow style `needs: [a, b]`, block style, `needs: a`, CRLF, no trailing `\n`, comments inside `needs`.
 
-## 12. Решения, меняющие архитектуру
+## 12. Decisions that change the architecture
 
-1. **Все вызовы GitHub через Worker.** Это следствие требования «токен не в JS». Фронтенд не ходит в api.github.com напрямую.
-2. **Запись через GraphQL `createCommitOnBranch`, не Contents API.** Только он даёт атомарную проверку HEAD ветки (`expectedHeadOid`). Подтвердить в спайке.
-3. **Нет installation token и private key App в Worker.** Только user token.
-4. **Воспроизведение старого CI ограничено скриптами.** `uses:` не принимает выражения, поэтому YAML reusable всегда с HEAD `ci`. Полное воспроизведение зависит от поведения re-run (П5).
+1. **All GitHub calls go through the Worker.** Follows from "token never in JS". The frontend never calls api.github.com directly.
+2. **Writes via GraphQL `createCommitOnBranch`, not the Contents API.** Only it gives an atomic branch HEAD check (`expectedHeadOid`). Confirm in the spike.
+3. **No installation token or App private key in the Worker.** User token only.
+4. **Deploy via Cloudflare Workers Builds** (repo linked to the Worker), not from GitHub Actions.

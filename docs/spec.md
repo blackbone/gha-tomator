@@ -1,80 +1,78 @@
-# ТЗ: веб-панель GitHub Actions
+# Spec: GitHub Actions web panel
 
-Статус: черновик для агента-реализатора. Технический план: [tech-plan.md](tech-plan.md).
-Ограничения GitHub сверены с документацией 2026-12-10 (см. §11).
+Status: draft for the implementing agent. Full scope, no MVP split. Technical plan: [tech-plan.md](tech-plan.md).
+GitHub limits checked against the docs on 2026-12-10 (see §11).
 
-## 1. Цель и границы
+## 1. Goal and scope
 
-Stateless веб-панель с тремя разделами:
+A stateless web panel with three sections:
 
-1. **Проверки** — статусы по ветке и SHA.
-2. **Сборки** — ручной запуск workflow с параметрами и карточка прогона.
-3. **Редактор CI** — граф jobs workflow из ветки `ci` с правкой `needs` на полотне и публикацией коммитом или PR.
+1. **Checks**: statuses by branch and SHA.
+2. **Builds**: manual workflow runs with parameters, plus a run card.
+3. **CI editor**: a graph of jobs across all workflow files (`ci` and the entry points in `master`/`release`). Edit `needs` by drawing arrows, add and delete jobs, publish as a commit or a PR to `ci`.
 
-GitHub хранит конфиги, исполняет jobs, хранит прогоны, логи и артефакты. У панели нет БД, очередей, раннеров и хранилища. Все действия идут через user access token GitHub App текущего пользователя. Общего привилегированного токена (PAT, installation token) нет.
+GitHub stores the configs, runs the jobs, and stores runs, logs and artifacts. The panel has no DB, queues, runners or storage. Every action uses the current user's GitHub App user access token. There is no shared privileged token (PAT, installation token).
 
-Вне MVP: стрим логов, webhooks/SSE, GHES, PR из форков, правка продуктовых веток, хранение раскладки графа.
+Out of scope: streaming console logs (logs open via GitHub links), webhooks/SSE (only if polling stops keeping up), GHES, PRs from forks, editing product branches, reproducing past runs. Screen mockup: [Githubkins — main screens](https://claude.ai/artifact/5xuo5bALhbwCArJp3yLh6S).
 
-## 2. Рефы: что берём и что нет
+## 2. References: what we take and what we don't
 
-| Реф | Берём | Не берём |
+| Reference | Take | Don't take |
 |---|---|---|
-| [workflow-editor.com](https://workflow-editor.com/), [repo](https://github.com/timoa/workflow-editor) (MIT, React Flow) | Большое полотно с зумом/паном, jobs как узлы, `needs` как стрелки, панель свойств выбранной job. Canvas-компоненты можно взять за основу. | YAML-сериализатор (`serializeWorkflow.ts`): у jobs с `uses` выбрасывает всё кроме `name/needs/permissions/if/uses/with/secrets`, теряет `strategy`, `concurrency`. В оригинале `needs` правится в панели, у нас — стрелками на полотне. |
-| [Repo Fleet](https://repofleet.ai/features) | Выбор repo/ветки, защита от устаревшей версии файла, коммит или PR. Добавляем обязательный diff. | Карточки вместо графа, собственное хранение привязок. |
-| [GitHub Run workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) | Выбор ветки, форма из `workflow_dispatch.inputs`, переход в точный run по `workflow_run_id` из [ответа dispatch API](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#create-a-workflow-dispatch-event). Из run: jobs, ссылки на логи, артефакты. | Поиск прогона по «последний запущенный». |
+| [workflow-editor.com](https://workflow-editor.com/), [repo](https://github.com/timoa/workflow-editor) (MIT, React Flow) | Large canvas with zoom/pan, jobs as nodes, `needs` as arrows, properties panel for the selected job. Canvas components can be used as a base. | The YAML serializer (`serializeWorkflow.ts`): for jobs with `uses` it drops everything except `name/needs/permissions/if/uses/with/secrets`, losing `strategy` and `concurrency`. In the original, `needs` is edited in the panel; ours uses arrows on the canvas. |
+| [Repo Fleet](https://repofleet.ai/features) | Repo/branch picker, protection against a stale file version, commit or PR. We add a mandatory diff. | Cards instead of a graph, its own storage of bindings. |
+| [GitHub Run workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) | Branch picker, form from `workflow_dispatch.inputs`, jump to the exact run via `workflow_run_id` from the [dispatch API response](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#create-a-workflow-dispatch-event). From the run: jobs, log links, artifacts. | Finding the run by "latest started". |
 
-## 3. Модель веток
+## 3. Branch model
 
-| Ветка | Содержимое | Триггеры |
+| Branch | Contents | Triggers |
 |---|---|---|
-| `ci` (orphan, без кода продукта) | Reusable workflows (`on: workflow_call`) в `.github/workflows/`, служебные скрипты в `scripts/` | Нет `push`/`pull_request` для продукта. Пуш в `ci` сборку не запускает. Опционально `ci-lint.yml` на `push: branches: [ci]`, только линт YAML/скриптов. |
-| `master` (default) | Тонкие точки входа: `checks.yml` (авто), `build.yml` (ручная) | `push`, `pull_request`, `workflow_dispatch` |
-| `release` | Те же тонкие точки входа | то же |
+| `ci` (orphan, no product code) | Reusable workflows (`on: workflow_call`) in `.github/workflows/`, helper scripts in `scripts/` | No product `push`/`pull_request`. A push to `ci` does not start a build. Optional `ci-lint.yml` on `push: branches: [ci]`, lint of YAML/scripts only. |
+| `master` (default) | Thin entry points: `checks.yml` (auto), `build.yml` (manual) | `push`, `pull_request`, `workflow_dispatch` |
+| `release` | Same thin entry points | same |
 
-Правила:
+Rules:
 
-- Reusable workflows обязаны лежать в `.github/workflows/`. Вызов из другой ветки только полным путём `{owner}/{repo}/.github/workflows/{file}@ci`. Форма `./...` берёт файл из того же коммита, поэтому не подходит.
-- `workflow_dispatch` срабатывает, только если workflow есть в default branch. Поэтому `build.yml` обязан быть в `master`, даже если запускается на `release`. При запуске на `release` используется версия файла из `release`.
-- `uses:` не принимает выражения. Ref `@ci` фиксирован в точке входа. Подмену версии CI на лету через input сделать нельзя (см. §3.2).
-- Entry-файлы содержат захардкоженный `owner/repo`. При переименовании репо их надо править.
+- Reusable workflows must live in `.github/workflows/`. Calling one from another branch requires the full path `{owner}/{repo}/.github/workflows/{file}@ci`. The `./...` form takes the file from the same commit, so it doesn't fit.
+- `workflow_dispatch` only fires if the workflow exists on the default branch. So `build.yml` must be in `master` even when it runs on `release`. A run on `release` uses the file version from `release`.
+- `uses:` does not accept expressions. The `@ci` ref is fixed in the entry point. The CI version can't be swapped per run through an input.
+- Entry files hardcode `owner/repo`. They need editing if the repo is renamed.
+- A run object in the API has no dispatch inputs. Manual entry workflows put every input into `run-name`; the UI shows `display_title`. Without that, past runs show no parameters. The editor warns when a `workflow_dispatch` workflow's `run-name` doesn't reference all inputs.
 
-### 3.1 Три идентификатора результата
+### 3.1 Three identifiers of a result
 
-Карточка прогона показывает раздельно:
+The run card shows separately:
 
-| Что | Откуда |
+| What | Source |
 |---|---|
-| Исходный ref и SHA продукта | `run.head_branch`, `run.head_sha` |
-| SHA CI (версия reusable workflow) | `run.referenced_workflows[].sha` (API), внутри job `job.workflow_sha` |
-| Версия артефакта | Соглашение: build пишет версию в имя артефакта `<product>-<version>+<shortsha>` и в job summary. Формат версии — открытый вопрос (§12). |
+| Product source ref and SHA | `run.head_branch`, `run.head_sha` |
+| CI SHA (reusable workflow version) | `run.referenced_workflows[].sha` (API), inside a job `job.workflow_sha` |
+| Build result and its version | The build uploads a small artifact `result` containing `result.json` (e.g. `{"version": "…"}`). The Worker downloads that zip and returns the JSON. Which fields go there is open (§12). |
 
-### 3.2 Воспроизведение пары (SHA продукта, SHA CI)
+Job outputs and step summaries are not available through the REST API, so they can't be the source.
 
-- Код продукта: `actions/checkout` без `ref` берёт `github.sha` вызывающего, то есть SHA продукта.
-- Скрипты CI: второй checkout в `.ci/` с `ref: ${{ inputs.ci_scripts_sha || job.workflow_sha }}`. По умолчанию это ровно тот SHA `ci`, из которого взят reusable workflow.
-- Повтор с теми же SHA: ручной `build.yml` на ветке/SHA продукта с input `ci_scripts_sha=<старый SHA CI>`. Ограничение: YAML reusable workflow всё равно возьмётся с текущей HEAD `ci`, старыми будут только скрипты. Поэтому логику держим в скриптах, YAML оставляем тонким.
-- Re-run из GitHub: пинит ли он SHA reusable workflow или берёт новый HEAD `ci`, в доках не сказано. **Проверить на тестовом репо** (§10, П5). Пока не проверено, в UI не обещаем.
+CI scripts come from the same SHA as the reusable workflow: a second checkout into `.ci/` with `ref: ${{ job.workflow_sha }}`. Product code is `actions/checkout` without `ref`, i.e. the caller's `github.sha`.
 
-## 4. Структура файлов
+## 4. File layout
 
 ```
-# ветка ci (orphan)
+# branch ci (orphan)
 .github/workflows/
   checks.yml          # workflow_call: lint, test
   build.yml           # workflow_call: build, package, upload-artifact
-  ci-lint.yml         # опционально: push в ci → только линт
+  ci-lint.yml         # optional: push to ci → lint only
 scripts/
   build.sh
   test.sh
-  version.sh
+  result.sh
 
-# ветки master и release
+# branches master and release
 .github/workflows/
   checks.yml          # push + pull_request → checks.yml@ci + gate
   build.yml           # workflow_dispatch → build.yml@ci
 ```
 
-### 4.1 Минимальные YAML
+### 4.1 Minimal YAML
 
 `ci:.github/workflows/build.yml`
 
@@ -83,31 +81,26 @@ name: build (reusable)
 on:
   workflow_call:
     inputs:
-      target:          { type: string,  required: true }
-      debug:           { type: boolean, default: false }
-      ci_scripts_sha:  { type: string,  default: "" }
+      target: { type: string,  required: true }
+      debug:  { type: boolean, default: false }
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4                 # продукт @ github.sha
-      - uses: actions/checkout@v4                 # скрипты CI
+      - uses: actions/checkout@v4                 # product @ github.sha
+      - uses: actions/checkout@v4                 # CI scripts
         with:
-          ref: ${{ inputs.ci_scripts_sha || job.workflow_sha }}
+          ref: ${{ job.workflow_sha }}
           path: .ci
           sparse-checkout: scripts
-      - id: v
-        run: echo "version=$(.ci/scripts/version.sh)" >> "$GITHUB_OUTPUT"
       - run: .ci/scripts/build.sh "${{ inputs.target }}"
         env: { DEBUG: "${{ inputs.debug }}" }
       - run: |
           echo "product: ${{ github.sha }}" >> "$GITHUB_STEP_SUMMARY"
           echo "ci: ${{ job.workflow_sha }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "version: ${{ steps.v.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+      - run: .ci/scripts/result.sh > result.json   # {"version": "...", ...}; fields: §12 open item 1
       - uses: actions/upload-artifact@v4
-        with:
-          name: app-${{ steps.v.outputs.version }}+${{ github.sha }}
-          path: dist/
+        with: { name: result, path: result.json, retention-days: 90 }
 ```
 
 `ci:.github/workflows/checks.yml`
@@ -147,7 +140,7 @@ jobs:
   ci:
     uses: OWNER/REPO/.github/workflows/checks.yml@ci
     secrets: inherit
-  gate:                       # имя = старое имя обязательной проверки
+  gate:                       # name = old required check name
     name: test
     if: always()
     needs: ci
@@ -165,197 +158,206 @@ on:
     inputs:
       target: { type: choice, options: [linux, windows, macos], required: true }
       debug:  { type: boolean, default: false }
-      ci_scripts_sha: { type: string, default: "", description: "SHA ci для скриптов, пусто = текущий" }
-run-name: build ${{ inputs.target }} @ ${{ github.ref_name }}
+run-name: build ${{ inputs.target }} debug=${{ inputs.debug }} @ ${{ github.ref_name }}
 jobs:
   build:
     uses: OWNER/REPO/.github/workflows/build.yml@ci
     with:
       target: ${{ inputs.target }}
       debug: ${{ inputs.debug }}
-      ci_scripts_sha: ${{ inputs.ci_scripts_sha }}
     secrets: inherit
 ```
 
-Названия check runs у jobs из reusable workflow имеют вид `<caller job> / <called job>`, например `ci / test`. Это меняет имена обязательных проверок, отсюда `gate` (§9). Формат **проверить на тестовом репо** (П6).
+Check runs for jobs from a reusable workflow are named `<caller job> / <called job>`, e.g. `ci / test`. This changes required check names, hence `gate` (§9). **Verify the format on a test repo** (T6).
 
-## 5. Авторизация и права
+## 5. Auth and permissions
 
-### 5.1 Схема
+### 5.1 Scheme
 
-- Одна публичная GitHub App. Пользователь ставит её на аккаунт или организацию и выбирает репозитории.
-- Вход через [user authorization](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app): `state` + PKCE (`S256`).
-- Эффективные права = права пользователя ∩ права App ∩ репозитории установки (по докам).
-- Токен живёт 8 ч. Refresh token не храним: по истечении повторный вход.
-- Токен только на сервере (Worker), в зашифрованной `HttpOnly` cookie. В JS, localStorage и логи не попадает.
-- Installation token не используется вообще, в том числе как fallback при отказе в записи.
+- One public GitHub App. A user installs it on their account or org and picks repositories.
+- Sign-in via [user authorization](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app): `state` + PKCE (`S256`).
+- Effective permissions = user permissions ∩ App permissions ∩ installation repositories (per the docs).
+- The token lives 8 h. No refresh token is stored: sign in again after expiry.
+- The token stays on the server (Worker), in an encrypted `HttpOnly` cookie. Never in JS, localStorage or logs.
+- Installation tokens are not used at all, including as a fallback when a write is denied.
 
-### 5.2 Права GitHub App (repository permissions)
+### 5.2 GitHub App permissions (repository)
 
-| Permission | Уровень | Зачем |
+| Permission | Level | Why |
 |---|---|---|
-| Metadata | read | обязательно, список репо, ветки |
-| Contents | write | чтение YAML из любого ref; коммит и создание ветки в `ci` |
-| Workflows | write | любая запись в `.github/workflows/*` |
+| Metadata | read | mandatory; repo list, branches |
+| Contents | write | read YAML from any ref; commit and create branches in `ci` |
+| Workflows | write | any write to `.github/workflows/*` |
 | Actions | write | read: runs, jobs, artifacts; write: dispatch |
-| Checks | read | check runs/suites по SHA |
-| Commit statuses | read | legacy-статусы по SHA |
-| Pull requests | write | PR в `ci` |
+| Checks | read | check runs/suites by SHA |
+| Commit statuses | read | legacy statuses by SHA |
+| Pull requests | write | PRs to `ci` |
 
-Webhooks у App выключены.
+App webhooks are off.
 
-### 5.3 Матрица действий
+### 5.3 Action matrix
 
-| Действие | Роль пользователя в репо | Права App | Где проверяется |
+| Action | User role in repo | App permissions | Checked by |
 |---|---|---|---|
-| Видеть репо, проверки, прогоны, артефакты | read | Metadata, Actions:r, Checks:r, Statuses:r | GitHub |
-| Ручной запуск (dispatch) | write | Actions:w | GitHub |
-| Коммит в `ci` | write + разрешено правилами ветки `ci` | Contents:w, Workflows:w | GitHub + сервер (ref/путь) |
-| PR в `ci` | write (ветка в том же репо) | Contents:w, Workflows:w, PR:w | GitHub + сервер |
+| View repo, checks, runs, artifacts | read | Metadata, Actions:r, Checks:r, Statuses:r | GitHub |
+| Manual run (dispatch) | write | Actions:w | GitHub |
+| Commit to `ci` | write + allowed by `ci` branch rules | Contents:w, Workflows:w | GitHub + server (ref/path) |
+| PR to `ci` | write (branch in the same repo) | Contents:w, Workflows:w, PR:w | GitHub + server |
 
-UI скрывает или дизейблит кнопки по `permissions` репозитория из API, с подсказкой «нужны права write». Это только подсказка: реальное решение всегда за GitHub, ошибка 403/404/422 показывается как есть.
+The UI hides or disables buttons based on the repo `permissions` from the API, with a "write access required" hint. That's only a hint: GitHub always makes the real decision, and 403/404/422 errors are shown as is.
 
-## 6. Разделы и сценарии UI
+## 6. Sections and UI flows
 
-Общее: тёмная тема по умолчанию, переключатель светлой. Плотные таблицы, моноширинные SHA, цвет только у статусов. Прогоны, проверки и запуск работают на телефоне. Редактор оптимизирован под десктоп.
+General: dark theme by default, light theme toggle. Dense tables, monospace SHAs, color only for statuses. Runs, checks and dispatch work on a phone. The editor is optimized for desktop.
 
-### 6.0 Вход и выбор репо
+### 6.0 Sign-in and repo picker
 
-1. Не вошёл → кнопка «Войти через GitHub».
-2. Вошёл, установок нет → экран «App не установлена» со ссылкой на установку и кнопкой «Проверить снова».
-3. Есть установки → список репо (с пагинацией), поиск, ссылки вида `/:owner/:repo/...`.
+1. Not signed in → "Sign in with GitHub" button.
+2. Signed in, no installations → "App not installed" screen with an install link and a "Check again" button.
+3. Installations exist → repos grouped by installation account: the user's personal account first, then organizations alphabetically. Each group shows its first repos with "Show all" (paginated per installation). Search filters across all groups. Links like `/:owner/:repo/...`. Your access level comes with the list. The "last run" column is loaded lazily only for rows on screen (one `runs?per_page=1` request per repo), cached in memory, not polled.
 
-### 6.1 Проверки
+### 6.1 Checks
 
-- Ввод: ветка (селектор) или SHA (поле). По ветке разрешается в HEAD SHA, SHA показан явно.
-- Таблица: check runs и commit statuses для SHA, группировка по suite/workflow. Колонки: статус, имя, длительность, ссылка в GitHub.
-- Список workflow runs с `head_sha` = SHA.
-- Автообновление (см. техплан §6), время последнего обновления, пометка устаревших данных.
+- Input: branch (selector) or SHA (field). A branch resolves to its HEAD SHA, shown explicitly.
+- Table: check runs and commit statuses for the SHA, grouped by suite/workflow. Columns: status, name, duration, GitHub link.
+- List of workflow runs with `head_sha` = SHA.
+- Auto-refresh (see tech plan §7), last refresh time, stale data marker.
 
-### 6.2 Сборки
+### 6.2 Builds
 
-1. Список workflows с `workflow_dispatch` (из default branch).
-2. Выбор workflow → выбор ветки (по умолчанию default) → форма строится из `on.workflow_dispatch.inputs` файла **на выбранной ветке**. Поддержка типов `string`, `boolean`, `choice`, `number`, `environment`. Required, default, description.
-3. «Запустить» → POST dispatch → ответ содержит `workflow_run_id` → переход в `/:owner/:repo/runs/:id`.
-4. Карточка run: статус, ветка/SHA продукта, SHA CI, версия артефакта (§3.1), jobs со статусами и шагами, артефакты (имя, размер, срок, ссылка), ссылка на логи в GitHub. Пока run активен, обновление каждые 5–10 с.
-5. Неопределённый исход POST (таймаут, обрыв сети): автоповтора нет. Сообщение «Неизвестно, создан ли прогон» и ссылка на список прогонов workflow. Повтор только явной кнопкой.
-6. Без write: кнопка «Запустить» неактивна с пояснением.
+1. List of workflows with `workflow_dispatch` (from the default branch).
+2. Pick a workflow → pick a branch (default by default) → the form is built from `on.workflow_dispatch.inputs` of the file **on the selected branch**. Supports `string`, `boolean`, `choice`, `number`, `environment`. Required, default, description.
+3. "Run" → POST dispatch → the response has `workflow_run_id` → navigate to `/:owner/:repo/runs/:id`.
+4. Run card: status, run name (`display_title`, carries the inputs), product branch/SHA, CI SHA, build result from `result.json` (§3.1, shown after the run completes), jobs with statuses and steps, artifacts (name, size, expiry, link), GitHub log link. While the run is active, refresh every 5–10 s.
+5. Unknown POST outcome (timeout, network drop): no auto-retry. Message "Unknown whether the run was created" with a link to the workflow's run list. Retry only via an explicit button.
+6. Without write: "Run" is disabled with an explanation.
 
-### 6.3 Редактор CI
+### 6.3 CI editor
 
-1. Выбор репо → файл из `ci:.github/workflows/*.yml`. Загрузка содержимого и HEAD SHA ветки `ci` (`baseHead`).
-2. Полотно: jobs как узлы (авто-раскладка), `needs` как стрелки, зум/пан/миникарта. Узел показывает id, name, `runs-on` или `uses`, бейджи `matrix`, `concurrency`, `if`.
-3. Протянул стрелку A→B → в B добавился `needs: A`. Удалил стрелку → убрался. Цикл отклоняется сразу при соединении, с подсветкой цикла.
-4. Панель свойств выбранной job: редактируемые поля MVP (§7.2), остальное только для чтения.
-5. Вкладка «YAML»: исходный текст, правка руками (escape hatch). Граф перестраивается по тексту.
-6. «Опубликовать» → экран: unified diff всего файла, результат валидации, режим (коммит в `ci` / PR), сообщение коммита. Запись только по кнопке «Записать».
-7. Без изменений (diff пуст) кнопка записи неактивна.
+1. Pick a repo → load all `ci:.github/workflows/*.y(a)ml` and the entry files from `master`/`release`, plus the `ci` HEAD SHA (`baseHead`).
+2. Canvas: each file is a group frame, jobs are nodes, `needs` are solid arrows inside a file, `uses: …@ci` calls are dashed lines from a job to the called file's frame. Entry files are read-only. Zoom/pan/minimap, "go to file" from the list on the left. A node shows id, name, `runs-on` or `uses`, badges for `matrix`, `concurrency`, `if`. Matrix size is shown only for a static matrix; a `fromJSON(...)` matrix shows "matrix (dynamic)".
+3. Layout: automatic (elk/dagre) on each open. A "Pin layout" button writes coordinates to `ci:.github/ci-graph.json` in the same commit. If the file exists, the layout comes from it and new nodes are placed automatically.
+4. "+ Job": a new job (id, `runs-on`, stub step) is inserted as a text block at the end of `jobs:` in the selected file. "Delete job": the job's range is removed and its id is removed from `needs` of other jobs in the same file. If `needs.<id>.outputs` expressions reference it, deletion is blocked with a list of places.
+5. Draw arrow A→B → B gets `needs: A`. Delete the arrow → removed. A cycle is rejected at connect time, with the cycle highlighted.
+6. Properties panel of the selected job: editable fields (§7.2), the rest read-only.
+7. "YAML" tab: source text, manual editing (escape hatch). The graph rebuilds from the text.
+8. "Publish" → screen: unified diff of each changed file, validation result, mode (commit to `ci` / PR), commit message. Writes only on the "Write" button.
+9. No changes (empty diff) → the write button is disabled.
 
-## 7. Публикация
+## 7. Publishing
 
-### 7.1 Правила
+### 7.1 Rules
 
-- Пишем только в ветку `ci` или во временную ветку `ci-edit/<login>-<timestamp>` для PR с базой `ci`. В `master`, `release` и прочие ветки редактор не пишет никогда. Сервер проверяет это независимо от клиента.
-- Пути: только `.github/workflows/*.yml|*.yaml` в `ci`.
-- Атомарная проверка HEAD: коммит создаётся с ожидаемым `baseHead`. Если `ci` сдвинулась, запись отклоняется целиком.
-- Перед записью: валидация (парсинг YAML, схема workflow, ацикличность `needs`, ссылки `needs` на существующие jobs). Ошибки блокируют запись.
-- Патчим исходный текст точечно, по диапазонам узлов YAML. Из графа файл не пересобирается.
+- Writes go only to `ci` or to a temporary branch `ci-edit/<login>-<timestamp>` for a PR based on `ci`. The editor never writes to `master`, `release` or any other branch. The server enforces this independently of the client.
+- Paths: only `.github/workflows/*.yml|*.yaml` and `.github/ci-graph.json` in `ci`. One commit can change several files.
+- Atomic HEAD check: the commit is created against the expected `baseHead`. If `ci` has moved, the whole write is rejected.
+- Before writing: validation (YAML parse, workflow schema, acyclic `needs`, `needs` references existing jobs). Errors block the write.
+- The source text is patched in place, by YAML node ranges. The file is never regenerated from the graph.
 
-### 7.2 Что MVP редактирует
+### 7.2 What the editor changes
 
-| Поле | Редактирует | Как |
+| Field | Edits | How |
 |---|---|---|
-| `jobs.<id>.needs` | да, стрелками | замена значения или вставка/удаление строки `needs:` |
-| `jobs.<id>.name` | да | только скалярное значение |
-| `jobs.<id>.if` | да | только скаляр |
-| `jobs.<id>.runs-on` | да | только если значение скаляр |
-| `jobs.<id>.timeout-minutes` | да | скаляр |
-| Весь файл | да, вкладка YAML | ручной текст пользователя |
-| Всё остальное (`steps`, `strategy`, `matrix`, `concurrency`, `with`, `secrets`, `env`, `permissions`, `on`, комментарии, anchors/aliases, неизвестные поля) | нет | байты не трогаются |
+| `jobs.<id>.needs` | yes, via arrows | replace the value or insert/remove the `needs:` line |
+| `jobs.<id>.name` | yes | scalar value only |
+| `jobs.<id>.if` | yes | scalar only |
+| `jobs.<id>.runs-on` | yes | only if the value is a scalar |
+| `jobs.<id>.timeout-minutes` | yes | scalar |
+| New job | yes | insert a block at the end of `jobs:` |
+| Delete job | yes | remove the range + clean up `needs` |
+| `.github/ci-graph.json` | yes | layout, written whole |
+| Whole file | yes, YAML tab | user's manual text |
+| Everything else (`steps`, `strategy`, `matrix`, `concurrency`, `with`, `secrets`, `env`, `permissions`, `on`, comments, anchors/aliases, unknown fields) | no | bytes untouched |
 
-Если поле задано через alias/anchor/merge key или в flow-стиле, который нельзя точечно заменить, правка через граф запрещается с подсказкой «править во вкладке YAML». Падения на переформатирование файла нет, потому что переформатирования нет.
+If a field is defined via alias/anchor/merge key, or in a flow style that can't be replaced in place, graph editing of it is blocked with a hint "edit in the YAML tab". There's no fallback to reformatting the file, because there is no reformatting.
 
-Добавление и удаление jobs на полотне — вне MVP (§12).
+### 7.3 Write errors
 
-### 7.3 Ошибки записи
-
-| Ситуация | Поведение |
+| Situation | Behavior |
 |---|---|
-| `ci` сдвинулась (HEAD ≠ `baseHead`) | Запись отклонена. Правки остаются на экране. Кнопки «Показать новые коммиты», «Перенести правки на новую версию» (повторный точечный патч на свежий файл, новый diff). Без молчаливого мержа. |
-| Прямой пуш запрещён правилами ветки | Предложить PR: создать `ci-edit/...` от `baseHead`, коммит туда, PR в `ci`. Ссылка на PR. |
-| Нет прав write / нет Workflows у App | Ошибка с причиной из GitHub, правки на экране. |
-| Валидация не прошла | Запись заблокирована, список ошибок со ссылкой на узел/строку. |
-| Сессия истекла | Повторный вход. Несохранённые правки держим в `sessionStorage` вкладки (только текст YAML, без токенов). |
-| Сеть/5xx | Повтор вручную. Для коммита повтор безопасен: при уже прошедшей записи повтор отклонится по `baseHead`. |
+| `ci` moved (HEAD ≠ `baseHead`) | Write rejected. Edits stay on screen. Buttons "Show new commits" and "Rebase edits onto new version" (re-apply the in-place patch to the fresh file, new diff). No silent merge. |
+| Direct push forbidden by branch rules | Offer a PR: create `ci-edit/...` from `baseHead`, commit there, PR to `ci`. Link to the PR. |
+| No write access / App lacks Workflows | Error with GitHub's reason, edits stay on screen. |
+| Validation failed | Write blocked, list of errors linked to node/line. |
+| Session expired | Sign in again. Unsaved edits are kept in the tab's `sessionStorage` (YAML text only, no tokens). |
+| Network/5xx | Manual retry. Retrying a commit is safe: if the write already went through, the retry is rejected by `baseHead`. |
 
-## 8. Ошибки и состояния общего вида
+## 8. General errors and states
 
-- 401 → повторный вход. 403/404 на private repo → «нет доступа или App не установлена на репо».
-- 429/secondary rate limit → показать время до повтора, пауза polling по `Retry-After`/`x-ratelimit-reset`.
-- Устаревшие данные: метка «обновлено N с назад», при ошибке обновления — жёлтая пометка.
-- Офлайн: polling на паузе, при восстановлении сети обновление сразу.
+- 401 → sign in again. 403/404 on a private repo → "no access or App not installed on this repo".
+- 429/secondary rate limit → show time until retry, pause polling per `Retry-After`/`x-ratelimit-reset`.
+- Stale data: "updated N s ago" label; on refresh error, a yellow marker.
+- Offline: polling paused, refresh immediately when the network comes back.
 
-## 9. Миграция без двойных прогонов
+## 9. Migration without double runs
 
-0. Инвентаризация: текущие workflows в `master`/`release`, их триггеры и точные имена обязательных проверок (branch protection и rulesets).
-1. Создать orphan `ci` с reusable workflows и `scripts/`. Только `workflow_call` (плюс опционально `ci-lint.yml`). Повесить ruleset на `ci` (по решению: прямой пуш для write или только PR).
-2. Тест на ветке `ci-migration-test` от `master`: entry-файлы с `on: push: branches: [ci-migration-test]`. Старые workflows с фильтром `[master, release]` там не стартуют. Сверить результат, имена check runs, артефакты.
-3. Переключение `master` одним коммитом: заменить старые файлы entry-файлами с теми же именами файлов и `name:`. Добавить `gate`-job с именем каждой старой обязательной проверки. Один коммит, значит каждый push видит только один набор workflows.
-4. То же для `release` (cherry-pick того же коммита).
-5. Открытые PR: `pull_request` берёт workflows из merge-коммита, после переключения они подхватят новые entry. Старым PR может понадобиться rebase.
-6. Позже: при желании перевести обязательные проверки на новые имена (`ci / test`) и убрать `gate`. Сначала добавить новые в ruleset, дождаться зелёного, потом удалить старые.
-7. Откат: revert коммита переключения.
+0. Inventory: current workflows in `master`/`release`, their triggers, and the exact names of required checks (branch protection and rulesets).
+1. Create orphan `ci` with reusable workflows and `scripts/`. Only `workflow_call` (plus optional `ci-lint.yml`). Add a ruleset on `ci` allowing direct push for write users.
+2. Test on branch `ci-migration-test` off `master`: entry files with `on: push: branches: [ci-migration-test]`. Old workflows filtered to `[master, release]` don't start there. Compare results, check run names, artifacts.
+3. Switch `master` in one commit: replace the old files with entry files using the same file names and `name:`. Add a `gate` job named after each old required check. One commit means each push sees only one set of workflows.
+4. Same for `release` (cherry-pick the same commit).
+5. Open PRs: `pull_request` takes workflows from the merge commit, so after the switch they pick up the new entries. Old PRs may need a rebase.
+6. Later, optionally: move required checks to the new names (`ci / test`) and drop `gate`. Add the new ones to the ruleset first, wait for green, then remove the old ones.
+7. Rollback: revert the switch commit.
 
-## 10. Приёмка
+## 10. Acceptance
 
-| # | Проверка |
+| # | Check |
 |---|---|
-| A1 | Открыть файл и сохранить без правок: запись невозможна (diff пуст). Если форсировать запись (тест), файл в `ci` побайтно тот же. |
-| A2 | Соединить две jobs: в diff меняется только строка/значение `needs` целевой job. Комментарии, anchors, выражения, неизвестные поля, `strategy.matrix`, `concurrency` байт-в-байт. |
-| A3 | Цикл (A→B→A, и длиннее) отклоняется на полотне и при ручной правке YAML блокирует запись. |
-| A4 | Пользователь без write не может опубликовать: UI блокирует, прямой вызов API получает отказ GitHub. |
-| A5 | Push в `master` и `release` запускает checks на этом же SHA (`run.head_sha` = SHA пуша). Пуш в `ci` сборку не запускает. |
-| A6 | Ручная сборка получает параметры. Два параллельных запуска открывают каждый свой run (разные `workflow_run_id`). |
-| A7 | Устаревший `baseHead` не затирает чужой коммит в `ci`. |
-| A8 | Карточка run показывает раздельно SHA продукта, SHA CI, версию артефакта. |
-| A9 | Обязательные проверки на `master` не ломаются после переключения (§9). |
+| A1 | Open a file and save without edits: writing is impossible (empty diff). If a write is forced (test), the file in `ci` is byte-identical. |
+| A2 | Connect two jobs: the diff changes only the `needs` line/value of the target job. Comments, anchors, expressions, unknown fields, `strategy.matrix`, `concurrency` stay byte-for-byte. |
+| A3 | A cycle (A→B→A, and longer) is rejected on the canvas, and blocks the write when made by manual YAML edit. |
+| A4 | A user without write can't publish: the UI blocks it, and a direct API call is refused by GitHub. |
+| A5 | A push to `master` and `release` runs checks on that same SHA (`run.head_sha` = pushed SHA). A push to `ci` doesn't start a build. |
+| A6 | A manual build receives its parameters. Two parallel runs each open their own run (different `workflow_run_id`). |
+| A7 | A stale `baseHead` doesn't overwrite someone else's commit in `ci`. |
+| A8 | The run card shows product SHA, CI SHA and build result (from `result.json`) separately, and the run name with inputs. |
+| A9 | Required checks on `master` don't break after the switch (§9). |
+| A10 | Adding a job changes only the inserted block in the diff; deleting changes only the job's range and `needs` of referencing jobs. |
+| A11 | The graph shows all `ci` files and calls from entry files. |
 
-Тестовые проверки до реализации (на тестовом репо):
+Pre-implementation checks (on a test repo):
 
-- П1. `createCommitOnBranch` с user token App пишет в `.github/workflows/*` (нужен Workflows:write) и отклоняет устаревший `expectedHeadOid`.
-- П2. Ошибка при защищённой ветке и её форма, для перехода к PR.
-- П3. Dispatch c `X-GitHub-Api-Version: 2026-03-10` отдаёт `200` и `workflow_run_id`.
-- П4. `run.referenced_workflows[].sha` = SHA `ci` для reusable.
-- П5. Re-run пинит SHA reusable workflow или берёт новый HEAD `ci`.
-- П6. Формат имён check runs для jobs из reusable.
-- П7. `job.workflow_sha` доступен в `with:` шага checkout.
+- T1. `createCommitOnBranch` with an App user token writes to `.github/workflows/*` (needs Workflows:write) and rejects a stale `expectedHeadOid`.
+- T2. The error for a protected branch and its shape, to switch to the PR flow.
+- T3. Dispatch with `X-GitHub-Api-Version: 2026-03-10` returns `200` and `workflow_run_id`.
+- T4. `run.referenced_workflows[].sha` = `ci` SHA for reusable workflows.
+- T6. Check run name format for jobs from reusable workflows.
+- T7. `job.workflow_sha` is available in `with:` of the checkout step.
+- T8. The Worker can download the `result` artifact zip with the user token and read `result.json`.
 
-## 11. Сверка ограничений GitHub (доки, 2026-12-10)
+(T5, re-run pinning, dropped: reproducing past runs is out of scope.)
 
-| Утверждение | Статус | Источник |
+## 11. GitHub limits check (docs, 2026-12-10)
+
+| Claim | Status | Source |
 |---|---|---|
-| Dispatch возвращает `200` с `workflow_run_id`, `run_url`, `html_url` | подтверждено доками (API 2026-03-10) | [REST workflows](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#create-a-workflow-dispatch-event) |
-| До 25 inputs у `workflow_dispatch` | подтверждено | там же, [Manually run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) |
-| Dispatch: user token App требует Actions:write | подтверждено | REST workflows |
-| Ручной workflow должен быть в default branch | подтверждено | Manually run |
-| Вызов из другого ref только `{owner}/{repo}/path@ref`; `./` = тот же коммит | подтверждено | [Reuse workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) |
-| До 10 уровней вложенности, до 50 уникальных reusable на файл | подтверждено | [Reusable reference](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations) |
-| У job с `uses` допустимы `strategy`, `concurrency`, `needs`, `if`, `permissions`, `secrets`, `with`, `name` | подтверждено | Reusable reference |
-| `github` context в reusable принадлежит вызывающему | подтверждено | Reusable reference |
-| `job.workflow_sha` / `job.workflow_ref` дают версию reusable | подтверждено (с 2026-09, не в GHES) | [Changelog 2026-09-03](https://github.blog/changelog/2026-09-03-github-actions-early-september-2026-updates) |
-| Токен App: пересечение прав user и App; 8 ч; PKCE только `S256` | подтверждено | [User access token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app) |
-| 304 по ETag не тратит primary rate limit при авторизованном запросе | подтверждено | [REST best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api) |
-| Запись в `.github/workflows` требует Workflows permission | общеизвестно, проверить П1 | — |
-| Имена check runs `caller / called` | по опыту, проверить П6 | — |
-| Re-run пинит SHA reusable | не описано, проверить П5 | — |
-| `referenced_workflows` в объекте run | по схеме API, проверить П4 | — |
+| Dispatch returns `200` with `workflow_run_id`, `run_url`, `html_url` | confirmed by docs (API 2026-03-10) | [REST workflows](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#create-a-workflow-dispatch-event) |
+| Up to 25 inputs for `workflow_dispatch` | confirmed | same, [Manually run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) |
+| Dispatch: App user token needs Actions:write | confirmed | REST workflows |
+| Manual workflow must be on the default branch | confirmed | Manually run |
+| Calling another ref only via `{owner}/{repo}/path@ref`; `./` = same commit | confirmed | [Reuse workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) |
+| Up to 10 nesting levels, up to 50 unique reusable workflows per file | confirmed | [Reusable reference](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations) |
+| A job with `uses` allows `strategy`, `concurrency`, `needs`, `if`, `permissions`, `secrets`, `with`, `name` | confirmed | Reusable reference |
+| The `github` context in a reusable workflow belongs to the caller | confirmed | Reusable reference |
+| `job.workflow_sha` / `job.workflow_ref` give the reusable workflow version | confirmed (since 2026-09, not on GHES) | [Changelog 2026-09-03](https://github.blog/changelog/2026-09-03-github-actions-early-september-2026-updates) |
+| App token: intersection of user and App permissions; 8 h; PKCE `S256` only | confirmed | [User access token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app) |
+| A 304 via ETag doesn't count against the primary rate limit for authorized requests | confirmed | [REST best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api) |
+| Writing to `.github/workflows` requires the Workflows permission | well known, verify in T1 | — |
+| Check run names `caller / called` | from experience, verify in T6 | — |
+| `referenced_workflows` in the run object | per API schema, verify in T4 | — |
+| A run object has no dispatch inputs | known API gap, hence `run-name` | REST runs schema |
+| Job outputs and step summaries are not exposed via REST | known API gap, hence `result.json` artifact | REST jobs schema |
+| Artifact download returns a redirect to a short-lived URL | confirmed by REST artifacts docs, verify fetch from Worker in T8 | REST artifacts |
 
-## 12. Открытые решения (не согласованы)
+## 12. Decisions
 
-1. Формат версии артефакта и откуда она берётся (`version.sh`, тег, файл).
-2. Режим ветки `ci`: прямой пуш для всех с write или только через PR.
-3. Хранение раскладки графа (sidecar-файл в `ci` или только авто-раскладка). MVP: авто-раскладка.
-4. Добавление и удаление jobs на полотне.
-5. Нужен ли `pull_request` в entry `checks.yml` или только `push`.
-6. Нужно ли полное воспроизведение YAML старого CI (а не только скриптов). Зависит от П5.
-7. Граф между файлами (entry → reusable). MVP: граф одного файла.
+Agreed:
+- Direct push to `ci` for users with write; a PR is offered if branch rules forbid the push.
+- Full scope: graph across all files, add/delete jobs, pinned layout.
+- No reproduction of past runs.
+- Build result comes from a `result.json` artifact; past run parameters come from `run-name`.
+
+Open:
+1. Which fields go into `result.json` (version, deploy URL, anything else) and how `result.sh` gets the version.
+2. `pull_request` in entry `checks.yml`, or `push` only (needed if required checks must run on PRs).
