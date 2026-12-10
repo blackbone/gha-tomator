@@ -25,7 +25,9 @@ export const parseLayout = (t: string | null): Layout | null => {
 export type JobNodeData = { job: JobInfo; fk: string; readonly: boolean; highlight?: boolean; issue?: string };
 export type GroupNodeData = { label: string; branch: string; readonly: boolean; error?: string; jobs: number };
 
-const NW = 220, NH = 72, PAD = 24, HEAD = 36, GAP = 80;
+/** Job node size. */
+export const NW = 220, NH = 72;
+const PAD = 24, HEAD = 36, GAP = 80;
 
 type FileLayout = { jobs: JobInfo[]; error?: string; auto: Map<string, { x: number; y: number }> };
 const layoutCache = new Map<string, FileLayout>();
@@ -54,7 +56,7 @@ export function fileLayout(text: string): FileLayout {
   return out;
 }
 
-export function buildGraph(files: (CiFile & { text: string })[], layout: Layout | null, owner: string, repo: string, highlight: Set<string>) {
+export function buildGraph(files: (CiFile & { text: string })[], layout: Layout | null, owner: string, repo: string, highlight: Set<string>, canWrite: boolean) {
   const nodes: Node[] = [];
   const edges: Edge[] = [];
   const order = [...files].sort((a, b) => Number(a.branch === CI) - Number(b.branch === CI) || a.branch.localeCompare(b.branch) || a.path.localeCompare(b.path));
@@ -68,9 +70,10 @@ export function buildGraph(files: (CiFile & { text: string })[], layout: Layout 
 
   for (const f of order) {
     const fk = fileKey(f);
-    const readonly = f.branch !== CI;
+    const entry = f.branch !== CI;
+    const readonly = entry || !canWrite; // jobs and arrows are editable only in ci files with push permission
     const p = fileLayout(f.text);
-    const r: "entry" | "ci" = readonly ? "entry" : "ci";
+    const r: "entry" | "ci" = entry ? "entry" : "ci";
     if (row !== r) {
       if (row) rowY.ci = rowY.entry + rowMaxH + GAP * 1.5;
       row = r;
@@ -85,16 +88,16 @@ export function buildGraph(files: (CiFile & { text: string })[], layout: Layout 
     const gp = layout?.groups[fk] ?? { x: cx, y: rowY[r] };
     nodes.push({
       id: fk, type: "group", position: gp, selectable: false,
-      data: { label: f.path, branch: f.branch, readonly, error: p.error, jobs: jobs.length } satisfies GroupNodeData,
+      data: { label: f.path, branch: f.branch, readonly: entry, error: p.error, jobs: jobs.length } satisfies GroupNodeData,
       style: { width: w, height: h },
     });
     cx += w + GAP;
     rowMaxH = Math.max(rowMaxH, h);
     for (const j of jobs) {
       const id = nodeId(fk, j.id);
-      nodes.push({ id, type: "job", parentId: fk, extent: "parent", position: pos.get(j.id)!, data: { job: j, fk, readonly, highlight: highlight.has(id) } satisfies JobNodeData, connectable: !readonly });
+      nodes.push({ id, type: "job", parentId: fk, extent: "parent", position: pos.get(j.id)!, data: { job: j, fk, readonly, highlight: highlight.has(id) } satisfies JobNodeData, connectable: !readonly, deletable: !readonly });
       for (const n of j.needs)
-        if (jobs.some((x) => x.id === n)) edges.push({ id: `needs:${nodeId(fk, n)}->${id}`, source: nodeId(fk, n), target: id, deletable: !readonly, markerEnd: "arrow" as never, data: { kind: "needs" } });
+        if (jobs.some((x) => x.id === n)) edges.push({ id: `needs:${nodeId(fk, n)}->${id}`, source: nodeId(fk, n), target: id, type: readonly ? undefined : "needs", deletable: !readonly, markerEnd: "arrow" as never, data: { kind: "needs" } });
       const u = parseUses(j.uses);
       if (u && u.owner.toLowerCase() === owner.toLowerCase() && u.repo.toLowerCase() === repo.toLowerCase() && ciByPath.has(u.path) && u.ref === CI) usesEdges.push({ from: id, toFk: ciByPath.get(u.path)!, ref: u.ref });
     }

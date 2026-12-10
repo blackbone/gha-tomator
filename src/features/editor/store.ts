@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 import type { CiTree } from "@shared/schemas";
 import * as wf from "@/lib/yaml/workflow";
-import { cycleIfConnect } from "@/lib/yaml/validate";
+import { cycleIfConnect, cycleMessage } from "@/lib/yaml/validate";
 import { CI, fileKey, nodeId, parseLayout, splitNode, type Layout } from "./model";
 
 export type EditorState = {
@@ -181,7 +181,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
       if (!jobs || !t || !jobs.some((j) => j.id === a.job)) return fail(`job not found in ${b.fk}`);
       if (t.needs.includes(a.job)) return succeed();
       const cycle = cycleIfConnect(jobs, a.job, b.job);
-      if (cycle) return fail(`needs cycle: ${cycle.join(" → ")}`, [...new Set(cycle)].map((j) => nodeId(b.fk, j)));
+      if (cycle) return fail(cycleMessage(a.job, b.job, cycle), [...new Set(cycle)].map((j) => nodeId(b.fk, j)));
       return patch(b.fk, (text) => wf.setNeeds(text, b.job, [...t.needs, a.job]));
     },
     disconnect(source: string, target: string): OpResult {

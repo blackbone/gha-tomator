@@ -26,7 +26,7 @@ const E = "master:.github/workflows/main.yml";
 
 const file = (branch: string, path: string, text: string): CiFile => ({ branch, path, text, oid: "x" });
 const files = (build = BUILD) => [file("ci", ".github/workflows/build.yml", build), file("master", ".github/workflows/main.yml", ENTRY)];
-const graph = (fs = files(), layout: Layout | null = null) => buildGraph(fs, layout, "acme", "app", new Set());
+const graph = (fs = files(), layout: Layout | null = null, canWrite = true) => buildGraph(fs, layout, "acme", "app", new Set(), canWrite);
 const node = (g: ReturnType<typeof graph>, id: string) => g.nodes.find((n) => n.id === id)!;
 
 describe("buildGraph", () => {
@@ -47,6 +47,17 @@ describe("buildGraph", () => {
     expect(node(g, `${E}#call`).connectable).toBe(false);
     expect((node(g, B).data as GroupNodeData).readonly).toBe(false);
     expect((node(g, `${B}#lint`).data as JobNodeData).readonly).toBe(false);
+  });
+
+  it("makes ci jobs and arrows read-only without push permission", () => {
+    const g = graph(files(), null, false);
+    const lint = node(g, `${B}#lint`);
+    expect(lint).toMatchObject({ connectable: false, deletable: false });
+    expect((lint.data as JobNodeData).readonly).toBe(true);
+    expect((node(g, B).data as GroupNodeData).readonly).toBe(false); // still drawn as a ci file
+    const needs = g.edges.find((e) => e.source === `${B}#lint`)!;
+    expect(needs).toMatchObject({ deletable: false, type: undefined });
+    expect(graph().edges.find((e) => e.source === `${B}#lint`)).toMatchObject({ deletable: true, type: "needs" });
   });
 
   it("places pinned positions over the auto layout", () => {
