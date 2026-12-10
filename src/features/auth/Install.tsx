@@ -9,12 +9,13 @@ import { useMe } from "./auth";
 
 export const installUrl = (slug: string | null | undefined) => (slug ? `https://github.com/apps/${slug}/installations/new` : "https://github.com/settings/installations");
 
-export const useInstallations = () => useQuery({ queryKey: ["installations"], queryFn: () => api<{ total: number; installations: Installation[] }>("/api/installations") });
+export const useInstallations = (opts?: { refetchOnMount?: boolean }) => useQuery({ queryKey: ["installations"], queryFn: () => api<{ total: number; installations: Installation[] }>("/api/installations"), ...opts });
 
 /** `/install`: no installation visible to the user yet. Returns to `/` as soon as one shows up. */
 export function Install() {
   const me = useMe().data!;
-  const q = useInstallations();
+  // Repos just loaded the list before redirecting here; focus and "Check again" still refetch.
+  const q = useInstallations({ refetchOnMount: false });
   const navigate = useNavigate();
   const found = !!q.data?.installations.length;
   useEffect(() => {
