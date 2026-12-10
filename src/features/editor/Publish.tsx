@@ -97,11 +97,13 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
       setOutcome(null);
     });
 
-  // after a lost response: ci moved → treat as stale (our commit or someone else's), otherwise nothing was written and Write can be retried
+  // after a lost response: ci moved → treat as stale (our commit or someone else's); unmoved → a commit wasn't written and
+  // Write can be retried, but a PR never moves ci, so in PR mode the outcome stays unknown (check open pull requests)
   const reload = () =>
     run("reload", async () => {
       const fresh = await fetchTree();
-      setOutcome(fresh.baseHead === baseHead ? null : { kind: "stale", head: fresh.baseHead });
+      if (fresh.baseHead !== baseHead) setOutcome({ kind: "stale", head: fresh.baseHead });
+      else if (mode === "commit") setOutcome(null);
     });
 
   const errors = issues?.length ?? 0;
@@ -177,7 +179,10 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
         {outcome?.kind === "unknown" && (
           <Alert kind="warn">
             <div className="flex flex-wrap items-center gap-2">
-              <span>Network error: unknown whether the write went through. Edits kept; reload {CI} to check before retrying.</span>
+              <span>
+                Network error: unknown whether the write went through. Edits kept;{" "}
+                {mode === "pr" ? `a pull request doesn't move ${CI}, so check open pull requests before retrying.` : `reload ${CI} to check before retrying.`}
+              </span>
               {mode === "pr" && link(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`, "Open pull requests ↗")}
               <Button size="sm" disabled={!!busy} onClick={reload}>{busy === "reload" ? "Reloading…" : `Reload ${CI}`}</Button>
             </div>

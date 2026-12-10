@@ -358,6 +358,29 @@ describe("Publish screen", () => {
     expect(m.store!.getState().texts[B]).toBe(EDITED);
   });
 
+  it("in PR mode keeps the unknown outcome after reload with an unmoved ci, and links open pull requests", async () => {
+    publish.mockRejectedValue(new TypeError("Failed to fetch"));
+    await open();
+    fireEvent.click(screen.getByLabelText(/Pull request to ci/));
+    fireEvent.click(write());
+    expect(await screen.findByText(/a pull request doesn't move ci/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Open pull requests/ }).getAttribute("href")).toBe("https://github.com/acme/app/pulls");
+    fireEvent.click(screen.getByRole("button", { name: "Reload ci" }));
+    await vi.waitFor(() => expect((screen.getByRole("button", { name: "Reload ci" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByText(/unknown whether the write went through/)).toBeTruthy();
+    expect(m.api).toHaveBeenCalledWith("/api/r/acme/app/ci-tree");
+  });
+
+  it("after a lost response treats a moved ci as stale", async () => {
+    publish.mockRejectedValue(new TypeError("Failed to fetch"));
+    await open();
+    fireEvent.click(write());
+    await screen.findByText(/unknown whether the write went through/);
+    fresh = at(NEW, EDITED);
+    fireEvent.click(screen.getByRole("button", { name: "Reload ci" }));
+    expect(await screen.findByText(/Branch ci moved: c1a07e4 → e90b3d2/)).toBeTruthy();
+  });
+
   it("shows other errors with errorText and keeps edits", async () => {
     const { ApiError } = await import("@/api/client");
     publish.mockRejectedValue(new ApiError(403, { message: "Resource not accessible by integration" }));
