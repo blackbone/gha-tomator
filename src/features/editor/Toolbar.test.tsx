@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { CiTree } from "@shared/schemas";
 import { createEditorStore, type EditorStore } from "./store";
-import { ErrorBanner, Toolbar } from "./Toolbar";
+import { confirmDeleteJobs, ErrorBanner, Toolbar } from "./Toolbar";
 
 const m = vi.hoisted(() => ({ setCenter: vi.fn(), getInternalNode: vi.fn() }));
 vi.mock("@xyflow/react", async (orig) => ({ ...(await orig<object>()), useReactFlow: () => ({ setCenter: m.setCenter, getInternalNode: m.getInternalNode, getZoom: () => 1 }) }));
@@ -88,5 +88,20 @@ describe("Toolbar", () => {
     act(() => store.select({ fileKey: B, nodeId: `${B}#test` }));
     fireEvent.click(del());
     expect(store.getState().texts[B]).not.toContain("test:");
+  });
+
+  it("deletes a job together with the selected job that references its outputs, in any order", () => {
+    vi.stubGlobal("confirm", () => true);
+    act(() => confirmDeleteJobs(store, [`${B}#lint`, `${B}#test`]));
+    expect(store.getState().texts[B]).not.toMatch(/lint:|test:/);
+    expect(store.getState().error).toBeUndefined();
+  });
+
+  it("keeps the error of a job that still cannot be deleted", () => {
+    vi.stubGlobal("confirm", () => true);
+    act(() => confirmDeleteJobs(store, [`${B}#lint`, `${D}#ship`]));
+    expect(store.getState().texts[D]).not.toContain("ship:");
+    expect(store.getState().texts[B]).toBe(BUILD);
+    expect(store.getState().error).toContain("outputs are referenced");
   });
 });

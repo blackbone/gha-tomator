@@ -6,11 +6,18 @@ import { JOB_ID } from "@/lib/yaml/workflow";
 import { CI, fileKey, nodeId, NH, NW, splitNode } from "./model";
 import { useEditor, type EditorStore } from "./store";
 
-/** Delete jobs after one confirmation; stops at the first `PatchError` (e.g. referenced outputs), which the store keeps in `error`. */
+/**
+ * Delete jobs after one confirmation. A job whose outputs another selected job references fails until that job is gone,
+ * so failed ones are retried while each round deletes something; what still fails keeps its `PatchError` in `error`.
+ */
 export function confirmDeleteJobs(store: EditorStore, ids: string[]) {
   const names = ids.map((id) => splitNode(id).job).join(", ");
   if (!window.confirm(`Delete ${ids.length === 1 ? "job" : "jobs"} ${names}? Their ids are also removed from needs of other jobs.`)) return;
-  for (const id of ids) if (!store.deleteJob(id).ok) break;
+  for (let left = ids; left.length; ) {
+    const failed = left.filter((id) => !store.deleteJob(id).ok);
+    if (failed.length === left.length) break;
+    left = failed;
+  }
 }
 
 /** "+ Job" inline form and "Delete job" for the selection. Rendered only with push permission. */
