@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { b64u, unseal } from "../session";
+import { unseal } from "../session";
 import type { Session } from "../env";
 import { call, cookieValue, CSRF, mockGitHub, ORIGIN, refuse, sessionCookie, setCookie, testEnv, TOKEN } from "./helpers";
 
+// Independent of the production encoder, so a broken b64u cannot pass this test.
+const b64url = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 async function login(back = "/r/octo/repo") {
   const res = await call(`/auth/login?back=${encodeURIComponent(back)}`);
@@ -27,7 +29,7 @@ describe("/auth/login", () => {
     expect(q.get("state")).toBe(saved!.state);
     expect(saved!.state.length).toBeGreaterThanOrEqual(32);
     expect(saved!.back).toBe("/r/octo/repo");
-    expect(q.get("code_challenge")).toBe(b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(saved!.verifier)))));
+    expect(q.get("code_challenge")).toBe(b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(saved!.verifier))));
   });
 
   it("is rate limited by IP", async () => {
