@@ -11,8 +11,11 @@ let cached: { raw: string; key: CryptoKey } | undefined;
 async function key(env: Env) {
   if (!env.SESSION_KEY) throw new Error("SESSION_KEY is not set");
   if (cached && cached.raw === env.SESSION_KEY) return cached.key;
-  const raw = Uint8Array.from(atob(env.SESSION_KEY), (ch) => ch.charCodeAt(0));
-  if (raw.length !== 32) throw new Error("SESSION_KEY must be 32 bytes base64");
+  let raw: Uint8Array | undefined;
+  try {
+    raw = Uint8Array.from(atob(env.SESSION_KEY), (ch) => ch.charCodeAt(0));
+  } catch {}
+  if (raw?.length !== 32) throw new Error("SESSION_KEY must be 32 bytes base64");
   const k = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
   cached = { raw: env.SESSION_KEY, key: k };
   return k;
@@ -28,8 +31,10 @@ export async function unseal<T>(env: Env, v: string | undefined, aad: string): P
   if (!v) return null;
   const [iv, ct] = v.split(".");
   if (!iv || !ct) return null;
+  // Outside the try: a misconfigured key must fail loudly, not look like a signed-out user.
+  const k = await key(env);
   try {
-    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64u(iv), additionalData: enc.encode(aad) }, await key(env), unb64u(ct));
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64u(iv), additionalData: enc.encode(aad) }, k, unb64u(ct));
     return JSON.parse(dec.decode(pt)) as T;
   } catch {
     return null;
