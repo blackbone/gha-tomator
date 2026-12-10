@@ -1,0 +1,69 @@
+import type { Context } from "hono";
+import type { HonoEnv } from "./env";
+import { clearCookie } from "./session";
+
+export const API_VERSION = "2026-03-10";
+type C = Context<HonoEnv>;
+
+export class GhError extends Error {
+  constructor(public status: number, public body: unknown, public retryAfter?: string) {
+    super(typeof body === "object" && body && "message" in body ? String((body as { message: unknown }).message) : `GitHub ${status}`);
+  }
+}
+
+/** Raw call to api.github.com with the session user's token. Path is always built on the server. */
+export function ghFetch(c: C, path: string, init: RequestInit & { etag?: string } = {}) {
+  const h = new Headers(init.headers);
+  h.set("Authorization", `Bearer ${c.get("session").tok}`);
+  h.set("Accept", h.get("Accept") ?? "application/vnd.github+json");
+  h.set("X-GitHub-Api-Version", API_VERSION);
+  h.set("User-Agent", "githubkins");
+  if (init.etag) h.set("If-None-Match", init.etag);
+  return fetch(path.startsWith("https://") ? path : `https://api.github.com${path}`, { ...init, headers: h });
+}
+
+function retryAfter(r: Response) {
+  const ra = r.headers.get("retry-after");
+  if (ra) return ra;
+  if (r.headers.get("x-ratelimit-remaining") === "0") {
+    const reset = Number(r.headers.get("x-ratelimit-reset"));
+    if (reset) return String(Math.max(1, reset - Math.floor(Date.now() / 1000)));
+  }
+  return undefined;
+}
+
+/** JSON call; throws GhError on non-2xx. */
+export async function gh<T>(c: C, path: string, init: RequestInit = {}): Promise<T> {
+  const r = await ghFetch(c, path, init);
+  if (!r.ok) throw new GhError(r.status, await r.json().catch(() => null), retryAfter(r));
+  return r.status === 204 ? (undefined as T) : r.json<T>();
+}
+
+export async function graphql<T>(c: C, query: string, variables: Record<string, unknown>): Promise<T> {
+  const r = await gh<{ data?: T; errors?: { type?: string; message: string }[] }>(c, "/graphql", { method: "POST", body: JSON.stringify({ query, variables }) });
+  if (r.errors?.length) throw new GhError(422, { message: r.errors.map((e) => e.message).join("; "), errors: r.errors });
+  return r.data as T;
+}
+
+/** GET passthrough with ETag: forwards If-None-Match, returns 304 as is. */
+export async function passthrough(c: C, path: string, pick?: (j: any) => unknown) {
+  const r = await ghFetch(c, path, { etag: c.req.header("if-none-match") });
+  if (r.status === 304) return c.body(null, 304, { ETag: r.headers.get("etag") ?? "" });
+  if (!r.ok) throw new GhError(r.status, await r.json().catch(() => null), retryAfter(r));
+  const j = await r.json();
+  return c.json(pick ? pick(j) : j, 200, r.headers.get("etag") ? { ETag: r.headers.get("etag")! } : {});
+}
+
+export function onGhError(err: Error, c: C) {
+  if (!(err instanceof GhError)) {
+    console.error(err.message);
+    return c.json({ error: "internal", message: err.message }, 500);
+  }
+  const body = { error: "github", status: err.status, message: err.message };
+  if (err.status === 401) {
+    clearCookie(c, "s");
+    return c.json({ ...body, error: "unauthenticated" }, 401);
+  }
+  if (err.retryAfter && (err.status === 403 || err.status === 429)) return c.json({ ...body, error: "rate limited" }, 429, { "Retry-After": err.retryAfter });
+  return c.json(body, err.status as 400);
+}

@@ -1,0 +1,6 @@
+GITHUB_CLIENT_ID=Iv23...
+GITHUB_CLIENT_SECRET=...
+# openssl rand -base64 32
+SESSION_KEY=
+# public slug of the App, for the install link: https://github.com/apps/<slug>/installations/new
+GITHUB_APP_SLUG=githubkins-dev
