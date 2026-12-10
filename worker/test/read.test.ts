@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import { call, mockGitHub, sessionCookie } from "./helpers";
+import { authed as get, mockGitHub } from "./helpers";
 
 const API = "https://api.github.com";
 const RUN = `${API}/repos/octo/repo/actions/runs/9`;
-const get = async (path: string) => call(path, { headers: { Cookie: await sessionCookie() } });
 const owner = (login: string, type: "User" | "Organization", id: number) => ({ login, type, id, avatar_url: `https://avatars.githubusercontent.com/u/${id}` });
 
 describe("installations", () => {
@@ -82,6 +81,18 @@ describe("GET /runs/:id/result", () => {
 
   it("rejects result.json over 64 KB", async () => {
     mock(zipSync({ "result.json": strToU8(JSON.stringify({ s: "x".repeat(65_536) })) }));
+    expect(await result()).toEqual({ result: null, error: "result.json missing or > 64 KB" });
+  });
+
+  it("accepts result.json of exactly 64 KB", async () => {
+    const json = JSON.stringify({ s: "" });
+    const s = "x".repeat(65_536 - json.length);
+    mock(zipSync({ "result.json": strToU8(JSON.stringify({ s })) }));
+    expect(await result()).toEqual({ result: { s } });
+  });
+
+  it("reports a zip without result.json", async () => {
+    mock(zipSync({ "other.json": strToU8("{}") }));
     expect(await result()).toEqual({ result: null, error: "result.json missing or > 64 KB" });
   });
 

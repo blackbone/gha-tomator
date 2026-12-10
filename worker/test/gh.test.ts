@@ -1,16 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { call, cookieValue, mockGitHub, sessionCookie, setCookie, TOKEN } from "./helpers";
+import { authed as get, cookieValue, mockGitHub, sessionCookie, setCookie, TOKEN } from "./helpers";
 
 const ME = "GET https://api.github.com/user";
-const get = async (path: string, headers: Record<string, string> = {}) => {
-  const cookie = await sessionCookie();
-  return { cookie, res: await call(path, { headers: { Cookie: cookie, ...headers } }) };
-};
 
 describe("GitHub errors", () => {
   it("401 clears the session cookie and returns 401", async () => {
     mockGitHub({ [ME]: () => Response.json({ message: "Bad credentials" }, { status: 401 }) });
-    const { res } = await get("/api/me");
+    const res = await get("/api/me");
     expect(res.status).toBe(401);
     expect(await res.json()).toMatchObject({ error: "unauthenticated" });
     expect(setCookie(res, "__Host-s")).toMatch(/Max-Age=0/);
@@ -19,7 +15,7 @@ describe("GitHub errors", () => {
 
   it.each([403, 429])("%i with retry-after → 429 + Retry-After", async (status) => {
     mockGitHub({ [ME]: () => Response.json({ message: "slow down" }, { status, headers: { "retry-after": "42" } }) });
-    const { res } = await get("/api/me");
+    const res = await get("/api/me");
     expect(res.status).toBe(429);
     expect(res.headers.get("Retry-After")).toBe("42");
     expect(await res.json()).toMatchObject({ error: "rate limited" });
@@ -28,7 +24,7 @@ describe("GitHub errors", () => {
   it("x-ratelimit-remaining: 0 + reset → 429 + seconds until reset", async () => {
     const reset = Math.floor(Date.now() / 1000) + 120;
     mockGitHub({ [ME]: () => Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) } }) });
-    const { res } = await get("/api/me");
+    const res = await get("/api/me");
     expect(res.status).toBe(429);
     expect(Number(res.headers.get("Retry-After"))).toBeGreaterThanOrEqual(119);
     expect(Number(res.headers.get("Retry-After"))).toBeLessThanOrEqual(120);
@@ -36,7 +32,7 @@ describe("GitHub errors", () => {
 
   it("403 without rate-limit headers stays 403", async () => {
     mockGitHub({ [ME]: () => Response.json({ message: "Resource not accessible by integration" }, { status: 403, headers: { "x-ratelimit-remaining": "4000" } }) });
-    const { res } = await get("/api/me");
+    const res = await get("/api/me");
     expect(res.status).toBe(403);
     expect(res.headers.get("Retry-After")).toBeNull();
   });
@@ -47,7 +43,7 @@ describe("ETag passthrough", () => {
 
   it("forwards If-None-Match and passes 304 back with the ETag", async () => {
     const calls = mockGitHub({ [URL]: () => new Response(null, { status: 304, headers: { etag: 'W/"abc"' } }) });
-    const { res } = await get("/api/r/octo/repo/branches", { "If-None-Match": 'W/"abc"' });
+    const res = await get("/api/r/octo/repo/branches", { headers: { "If-None-Match": 'W/"abc"' } });
     expect(calls[0]!.headers.get("If-None-Match")).toBe('W/"abc"');
     expect(res.status).toBe(304);
     expect(res.headers.get("ETag")).toBe('W/"abc"');
@@ -55,7 +51,7 @@ describe("ETag passthrough", () => {
 
   it("returns the ETag with a 200", async () => {
     const calls = mockGitHub({ [URL]: () => Response.json([{ name: "main", commit: { sha: "s" }, protected: true }], { headers: { etag: '"v2"' } }) });
-    const { res } = await get("/api/r/octo/repo/branches");
+    const res = await get("/api/r/octo/repo/branches");
     expect(calls[0]!.headers.get("If-None-Match")).toBeNull();
     expect(res.headers.get("ETag")).toBe('"v2"');
     expect(await res.json()).toEqual([{ name: "main", sha: "s", protected: true }]);
@@ -72,10 +68,11 @@ describe("logs", () => {
       "GET https://api.github.com/repos/octo/repo/branches?per_page=100": () => Response.json({ message: "Bad credentials" }, { status: 401 }),
       "GET https://api.github.com/repos/octo/repo/environments?per_page=100": () => Response.json({ message: "boom" }, { status: 500 }),
     });
-    const { cookie, res } = await get("/api/me");
-    expect(res.status).toBe(500);
-    await get("/api/r/octo/repo/branches");
-    await get("/api/r/octo/repo/environments");
+    const cookie = await sessionCookie();
+    const headers = { Cookie: cookie };
+    expect((await get("/api/me", { headers })).status).toBe(500);
+    await get("/api/r/octo/repo/branches", { headers });
+    await get("/api/r/octo/repo/environments", { headers });
     expect(logged.length).toBeGreaterThan(0);
     const text = logged.map((a) => (a instanceof Error ? `${a.message} ${a.stack}` : typeof a === "string" ? a : JSON.stringify(a))).join("\n");
     expect(text).not.toContain(TOKEN);

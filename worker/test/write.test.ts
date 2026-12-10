@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { call, CSRF, mockGitHub, sessionCookie } from "./helpers";
+import { authed, mockGitHub } from "./helpers";
 
 const DISPATCH = "POST https://api.github.com/repos/octo/repo/actions/workflows/ci.yml/dispatches";
-const dispatch = async (body: unknown) =>
-  call("/api/r/octo/repo/dispatch", { method: "POST", headers: { ...CSRF, "Content-Type": "application/json", Cookie: await sessionCookie() }, body: JSON.stringify(body) });
+const dispatch = (body: unknown) => authed("/api/r/octo/repo/dispatch", { method: "POST", body: JSON.stringify(body) });
 const ok = { workflow: "ci.yml", ref: "main", inputs: { name: "x", n: 2, dry: true } };
 
 describe("POST /dispatch", () => {
