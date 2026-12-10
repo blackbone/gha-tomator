@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CI editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#4493f8;text-decoration:none}a:hover{color:#79b8ff}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+table{border-collapse:collapse;width:100%}
+td,th{padding:9px 12px;border-bottom:1px solid #21262d;text-align:left;white-space:nowrap}
+th{font-weight:500;color:#8b949e;font-size:12px}
+</style>
+</helmet>
+<div style="min-height:900px;background:#0d1117;color:#e6edf3;font-family:Inter,system-ui,sans-serif;font-size:14px;display:flex;flex-direction:column">
+  <header style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:10px 24px;border-bottom:1px solid #21262d;background:#010409">
+    <a href="Home.dc.html" style="font-size:15px;font-weight:600;color:#e6edf3">githubkins</a>
+    <a href="Repos.dc.html" style="display:flex;align-items:center;gap:8px;background:#161b22;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:6px 10px;min-height:20px">
+      <span class="mono" style="font-size:13px">acme / engine</span>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8b949e" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+    </a>
+    <nav style="display:flex;gap:4px;flex-wrap:wrap">
+      <a href="Main.dc.html" style="padding:6px 12px;border-radius:6px;color:#8b949e">Checks</a>
+      <a href="Builds.dc.html" style="padding:6px 12px;border-radius:6px;color:#8b949e">Builds</a>
+      <a href="Editor.dc.html" style="padding:6px 12px;border-radius:6px;background:#21262d;color:#e6edf3">CI editor</a>
+    </nav>
+    <div style="flex:1"></div>
+    <button aria-label="Light theme" style="background:none;border:1px solid #30363d;border-radius:6px;width:32px;height:32px;display:grid;place-items:center">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b949e" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+    </button>
+    <div style="width:28px;height:28px;border-radius:50%;background:#30363d;display:grid;place-items:center;font-size:12px;color:#c9d1d9">BB</div>
+  </header>
+
+  <main style="width:100%;padding:16px 24px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px">
+      <span style="font-size:13px;color:#8b949e">Branch</span>
+      <span class="mono" style="font-size:13px;border:1px solid #30363d;border-radius:6px;padding:5px 10px">ci @ c1a07e4</span>
+      <div style="display:flex;border:1px solid #30363d;border-radius:6px;overflow:hidden">
+        <button style="background:#21262d;color:#e6edf3;border:0;padding:6px 14px;font:inherit">Graph</button>
+        <button style="background:none;color:#8b949e;border:0;padding:6px 14px;font:inherit">YAML</button>
+      </div>
+      <button style="background:#161b22;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:6px 12px;font:inherit">+ Job</button>
+      <button style="background:#161b22;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:6px 12px;font:inherit">Auto layout</button>
+      <button style="background:#161b22;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:6px 12px;font:inherit">Pin layout</button>
+      <div style="flex:1"></div>
+      <span style="font-size:13px;color:#d29922">3 changes in 1 file</span>
+      <a href="Publish.dc.html" style="background:#238636;color:#fff;border-radius:6px;padding:7px 16px;font-weight:500">Publish…</a>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:stretch">
+      <aside style="flex:1 1 220px;max-width:240px;border:1px solid #30363d;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:4px;font-size:13px">
+        <span style="font-size:12px;color:#8b949e;padding:4px 6px">ci · .github/workflows</span>
+        <span class="mono" style="padding:5px 6px">checks.yml</span>
+        <span class="mono" style="padding:5px 6px;background:#1f6feb26;border-radius:4px">build.yml <span style="color:#d29922">●</span></span>
+        <span class="mono" style="padding:5px 6px">ci-lint.yml</span>
+        <span style="font-size:12px;color:#8b949e;padding:12px 6px 4px">entry points · read-only</span>
+        <span class="mono" style="padding:5px 6px;color:#8b949e">master: checks.yml</span>
+        <span class="mono" style="padding:5px 6px;color:#8b949e">master: build.yml</span>
+        <span class="mono" style="padding:5px 6px;color:#8b949e">release: checks.yml</span>
+        <span class="mono" style="padding:5px 6px;color:#8b949e">release: build.yml</span>
+      </aside>
+
+      <section style="flex:999 1 600px;min-width:0;border:1px solid #30363d;border-radius:8px;overflow:auto;background:#010409;background-image:radial-gradient(#21262d 1px,transparent 1px);background-size:20px 20px">
+        <div style="position:relative;width:900px;height:640px">
+          <div style="position:absolute;left:16px;top:20px;width:260px;height:150px;border:1px dashed #30363d;border-radius:8px"><span class="mono" style="position:absolute;left:10px;top:8px;font-size:11px;color:#8b949e">master: checks.yml</span></div>
+          <div style="position:absolute;left:330px;top:20px;width:540px;height:150px;border:1px solid #30363d;border-radius:8px;background:#0d111799"><span class="mono" style="position:absolute;left:10px;top:8px;font-size:11px;color:#8b949e">ci: checks.yml</span></div>
+          <div style="position:absolute;left:16px;top:260px;width:260px;height:130px;border:1px dashed #30363d;border-radius:8px"><span class="mono" style="position:absolute;left:10px;top:8px;font-size:11px;color:#8b949e">master: build.yml</span></div>
+          <div style="position:absolute;left:330px;top:260px;width:540px;height:340px;border:1px solid #1f6feb;border-radius:8px;background:#0d111799"><span class="mono" style="position:absolute;left:10px;top:8px;font-size:11px;color:#79b8ff">ci: build.yml · modified</span></div>
+
+          <svg width="900" height="640" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none">
+            <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6e7681"></path></marker>
+            <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4493f8"></path></marker>
+            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f85149"></path></marker></defs>
+            <path d="M136 84 L156 84" stroke="#6e7681" stroke-width="1.5" fill="none" marker-end="url(#ar)"></path>
+            <path d="M88 106 C88 150 300 150 360 110" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#ar)"></path>
+            <path d="M500 86 L556 86" stroke="#6e7681" stroke-width="1.5" fill="none" marker-end="url(#ar)"></path>
+            <path d="M146 324 C230 324 300 330 356 332" stroke="#8b949e" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#ar)"></path>
+            <path d="M490 332 L536 332" stroke="#6e7681" stroke-width="1.5" fill="none" marker-end="url(#ar)"></path>
+            <path d="M610 354 L610 416" stroke="#6e7681" stroke-width="1.5" fill="none" marker-end="url(#ar)"></path>
+            <path d="M680 442 L716 442" stroke="#4493f8" stroke-width="2" fill="none" marker-end="url(#ab)"></path>
+            <path d="M540 450 C470 470 425 420 425 358" stroke="#f85149" stroke-width="1.5" stroke-dasharray="4 4" fill="none" marker-end="url(#arr)"></path>
+          </svg>
+
+          <div style="position:absolute;left:36px;top:64px;width:100px;height:40px;box-sizing:border-box;border:1px solid #30363d;border-radius:6px;background:#161b22;padding:4px 8px;font-size:12px"><div style="font-weight:500">ci</div><div class="mono" style="font-size:10px;color:#8b949e">uses …@ci</div></div>
+          <div style="position:absolute;left:156px;top:64px;width:100px;height:40px;box-sizing:border-box;border:1px solid #30363d;border-radius:6px;background:#161b22;padding:4px 8px;font-size:12px"><div style="font-weight:500">gate</div><div style="font-size:10px;color:#8b949e">name: test</div></div>
+
+          <div style="position:absolute;left:360px;top:64px;width:140px;height:44px;box-sizing:border-box;border:1px solid #30363d;border-radius:6px;background:#161b22;padding:5px 10px;font-size:12px"><div style="font-weight:500">lint <span style="font-size:10px;color:#a371f7;border:1px solid #a371f766;border-radius:4px;padding:0 4px">matrix dynamic</span></div><div class="mono" style="font-size:10px;color:#8b949e">ubuntu-latest</div></div>
+          <div style="position:absolute;left:560px;top:64px;width:170px;height:44px;box-sizing:border-box;border:1px solid #30363d;border-radius:6px;background:#161b22;padding:5px 10px;font-size:12px"><div style="font-weight:500">test <span style="font-size:10px;color:#a371f7;border:1px solid #a371f766;border-radius:4px;padding:0 4px">matrix ×3</span></div><div class="mono" style="font-size:10px;color:#8b949e">{{mos}}</div></div>
+
+          <div style="position:absolute;left:36px;top:304px;width:110px;height:40px;box-sizing:border-box;border:1px solid #30363d;border-radius:6px;background:#161b22;padding:4px 8px;font-size:12px"><div style="font-weight:500">build</div><div class="mono" style="font-size:10px;color:#8b949e">uses …@ci</div></div>
+
+          <div style="position:absolute;left:360px;top:310px;width:130px;height:44px;box-sizing:border-box;border:1px solid #30363d;border-radius:6px;background:#161b22;padding:5px 10px;font-size:12px"><div style="font-weight:500">prepare</div><div class="mono" style="font-size:10px;color:#8b949e">ubuntu-latest</div></div>
+          <div style="position:absolute;left:540px;top:310px;width:140px;height:44px;box-sizing:border-box;border:2px solid #4493f8;border-radius:6px;background:#161b22;padding:4px 9px;font-size:12px"><div style="font-weight:500">compile <span style="font-size:10px;color:#d29922;border:1px solid #d2992266;border-radius:4px;padding:0 4px">concurrency</span></div><div class="mono" style="font-size:10px;color:#8b949e">{{mos}}</div></div>
+          <div style="position:absolute;left:540px;top:420px;width:140px;height:44px;box-sizing:border-box;border:1px solid #30363d;border-radius:6px;background:#161b22;padding:5px 10px;font-size:12px"><div style="font-weight:500">package</div><div class="mono" style="font-size:10px;color:#8b949e">ubuntu-latest</div></div>
+          <div style="position:absolute;left:720px;top:420px;width:120px;height:44px;box-sizing:border-box;border:1px dashed #3fb950;border-radius:6px;background:#161b22;padding:5px 10px;font-size:12px"><div style="font-weight:500">sign <span style="font-size:10px;color:#3fb950">new</span></div><div class="mono" style="font-size:10px;color:#8b949e">ubuntu-latest</div></div>
+
+          <div style="position:absolute;left:360px;top:500px;width:300px;box-sizing:border-box;border:1px solid #f8514966;background:#f851491a;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.4;color:#ffa198">Edge package → prepare rejected: cycle prepare → compile → package → prepare</div>
+
+          <div style="position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#161b22">
+            <button aria-label="Zoom in" style="width:32px;height:32px;background:none;border:0;color:#c9d1d9;font-size:16px">+</button>
+            <button aria-label="Zoom out" style="width:32px;height:32px;background:none;border:0;border-top:1px solid #30363d;color:#c9d1d9;font-size:16px">−</button>
+          </div>
+        </div>
+      </section>
+
+      <aside style="flex:1 1 280px;max-width:320px;border:1px solid #30363d;border-radius:8px;display:flex;flex-direction:column">
+        <div style="padding:12px 16px;border-bottom:1px solid #30363d;background:#161b22;display:flex;align-items:center;gap:8px"><span style="font-weight:600">compile</span><span class="mono" style="font-size:11px;color:#8b949e">ci: build.yml</span></div>
+        <div style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;font-size:13px">
+          <div style="display:flex;flex-direction:column;gap:5px"><label for="pn" style="color:#8b949e;font-size:12px">name</label><input id="pn" value="Compile" style="background:#0d1117;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:7px 9px;font:inherit"></div>
+          <div style="display:flex;flex-direction:column;gap:5px"><label for="pr" style="color:#8b949e;font-size:12px">runs-on</label><input id="pr" class="mono" value="{{mos}}" style="background:#0d1117;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:7px 9px;font-size:12px"></div>
+          <div style="display:flex;flex-direction:column;gap:5px"><label for="pi" style="color:#8b949e;font-size:12px">if</label><input id="pi" class="mono" placeholder="—" style="background:#0d1117;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:7px 9px;font-size:12px"></div>
+          <div style="display:flex;flex-direction:column;gap:5px"><label for="pt" style="color:#8b949e;font-size:12px">timeout-minutes</label><input id="pt" value="30" style="background:#0d1117;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:7px 9px;font:inherit;width:80px"></div>
+          <div style="display:flex;flex-direction:column;gap:6px"><span style="color:#8b949e;font-size:12px">needs (arrows on canvas)</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="mono" style="font-size:12px;border:1px solid #30363d;border-radius:999px;padding:2px 10px">prepare ×</span></div></div>
+          <div style="border-top:1px solid #21262d;padding-top:12px;display:flex;flex-direction:column;gap:6px">
+            <span style="color:#8b949e;font-size:12px">Read-only · edit in the YAML tab</span>
+            <span class="mono" style="font-size:12px;color:#c9d1d9">strategy.matrix.os: [linux, windows, macos]</span>
+            <span class="mono" style="font-size:12px;color:#c9d1d9">concurrency: {{conc}}</span>
+            <span class="mono" style="font-size:12px;color:#c9d1d9">steps: 4 · env: 2</span>
+          </div>
+          <button style="align-self:flex-start;background:none;border:1px solid #f8514966;color:#f85149;border-radius:6px;padding:6px 12px;font:inherit">Delete job</button>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return { mos: '${{ matrix.os }}', conc: 'build-${{ github.ref }}' }; }
+}
+</script>
+</body>
+</html>

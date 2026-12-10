@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Publish</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#4493f8;text-decoration:none}a:hover{color:#79b8ff}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+table{border-collapse:collapse;width:100%}
+td,th{padding:9px 12px;border-bottom:1px solid #21262d;text-align:left;white-space:nowrap}
+th{font-weight:500;color:#8b949e;font-size:12px}
+</style>
+</helmet>
+<div style="min-height:900px;background:#0d1117;color:#e6edf3;font-family:Inter,system-ui,sans-serif;font-size:14px;display:flex;flex-direction:column">
+  <header style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:10px 24px;border-bottom:1px solid #21262d;background:#010409">
+    <a href="Home.dc.html" style="font-size:15px;font-weight:600;color:#e6edf3">githubkins</a>
+    <a href="Repos.dc.html" style="display:flex;align-items:center;gap:8px;background:#161b22;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:6px 10px;min-height:20px">
+      <span class="mono" style="font-size:13px">acme / engine</span>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8b949e" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+    </a>
+    <nav style="display:flex;gap:4px;flex-wrap:wrap">
+      <a href="Main.dc.html" style="padding:6px 12px;border-radius:6px;color:#8b949e">Checks</a>
+      <a href="Builds.dc.html" style="padding:6px 12px;border-radius:6px;color:#8b949e">Builds</a>
+      <a href="Editor.dc.html" style="padding:6px 12px;border-radius:6px;background:#21262d;color:#e6edf3">CI editor</a>
+    </nav>
+    <div style="flex:1"></div>
+    <button aria-label="Light theme" style="background:none;border:1px solid #30363d;border-radius:6px;width:32px;height:32px;display:grid;place-items:center">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8b949e" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+    </button>
+    <div style="width:28px;height:28px;border-radius:50%;background:#30363d;display:grid;place-items:center;font-size:12px;color:#c9d1d9">BB</div>
+  </header>
+
+  <main style="max-width:1280px;width:100%;margin:0 auto;padding:24px;box-sizing:border-box;display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+      <a href="Editor.dc.html" style="font-size:13px">← Back to graph</a>
+      <h1 style="margin:0;font-size:22px;font-weight:600">Publish to ci</h1>
+      <span class="mono" style="font-size:13px;color:#8b949e">.github/workflows/build.yml · base c1a07e4</span>
+    </div>
+
+    <div style="border:1px solid #f85149;background:#f851491a;border-radius:8px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:13px">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f85149" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v4M12 16h.01"></path></svg>
+      <span><strong>Branch ci moved:</strong> c1a07e4 → <span class="mono">e90b3d2</span> (mkuz, 2 min ago). Write rejected, edits kept.</span>
+      <div style="flex:1"></div>
+      <a href="#" style="border:1px solid #30363d;border-radius:6px;padding:6px 12px;color:#e6edf3">New commits</a>
+      <a href="#" style="background:#1f6feb;color:#fff;border-radius:6px;padding:6px 12px">Rebase edits onto e90b3d2</a>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">
+      <section style="flex:999 1 600px;min-width:0;border:1px solid #30363d;border-radius:8px;overflow:hidden">
+        <div style="padding:10px 16px;border-bottom:1px solid #30363d;background:#161b22;display:flex;gap:12px;align-items:center;font-size:13px">
+          <span class="mono">build.yml</span><span style="color:#3fb950">+7</span><span style="color:#f85149">−1</span>
+        </div>
+        <div class="mono" style="font-size:12px;line-height:20px;overflow-x:auto">
+          <div style="background:#1f6feb1a;color:#8b949e;padding:0 12px">@@ -18,9 +18,9 @@ jobs:</div>
+          <div style="display:flex"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">18</span><span style="white-space:pre;color:#c9d1d9">  package:   # packaging, see scripts/pack.sh</span></div>
+          <div style="display:flex;background:#f8514926"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">19</span><span style="white-space:pre;color:#ffa198">-    needs: compile</span></div>
+          <div style="display:flex;background:#2ea04326"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">19</span><span style="white-space:pre;color:#7ee787">+    needs: [compile, prepare]</span></div>
+          <div style="display:flex"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">20</span><span style="white-space:pre;color:#c9d1d9">    &lt;&lt;: *defaults</span></div>
+          <div style="display:flex"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">21</span><span style="white-space:pre;color:#c9d1d9">    concurrency: {{conc}}</span></div>
+          <div style="display:flex"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">22</span><span style="white-space:pre;color:#c9d1d9">    x-owner: platform-team</span></div>
+          <div style="background:#1f6feb1a;color:#8b949e;padding:0 12px">@@ -41,3 +41,9 @@ jobs:</div>
+          <div style="display:flex"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">41</span><span style="white-space:pre;color:#c9d1d9">      - run: .ci/scripts/pack.sh</span></div>
+          <div style="display:flex"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">42</span><span style="white-space:pre;color:#c9d1d9"></span></div>
+          <div style="display:flex;background:#2ea04326"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">43</span><span style="white-space:pre;color:#7ee787">+  sign:</span></div>
+          <div style="display:flex;background:#2ea04326"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">44</span><span style="white-space:pre;color:#7ee787">+    needs: package</span></div>
+          <div style="display:flex;background:#2ea04326"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">45</span><span style="white-space:pre;color:#7ee787">+    runs-on: ubuntu-latest</span></div>
+          <div style="display:flex;background:#2ea04326"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">46</span><span style="white-space:pre;color:#7ee787">+    steps:</span></div>
+          <div style="display:flex;background:#2ea04326"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">47</span><span style="white-space:pre;color:#7ee787">+      - run: echo "TODO"</span></div>
+          <div style="display:flex;background:#2ea04326"><span style="width:44px;color:#6e7681;text-align:right;padding-right:10px">48</span><span style="white-space:pre;color:#7ee787">+</span></div>
+        </div>
+      </section>
+
+      <aside style="flex:1 1 320px;display:flex;flex-direction:column;gap:16px">
+        <section style="border:1px solid #30363d;border-radius:8px;overflow:hidden">
+          <div style="padding:10px 16px;border-bottom:1px solid #30363d;background:#161b22;font-weight:600">Validation</div>
+          <div style="padding:12px 16px;display:flex;flex-direction:column;gap:8px;font-size:13px">
+            <span style="color:#3fb950">✓ YAML parses</span>
+            <span style="color:#3fb950">✓ Workflow schema</span>
+            <span style="color:#3fb950">✓ needs has no cycles</span>
+            <span style="color:#3fb950">✓ needs reference existing jobs</span>
+            <span style="color:#d29922">! sign: stub step</span>
+          </div>
+        </section>
+
+        <form style="border:1px solid #30363d;border-radius:8px;overflow:hidden">
+          <div style="padding:10px 16px;border-bottom:1px solid #30363d;background:#161b22;font-weight:600">Where to write</div>
+          <div style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;font-size:13px">
+            <label style="display:flex;gap:10px;align-items:flex-start"><input type="radio" name="m" checked style="accent-color:#1f6feb;margin-top:3px"><span>Commit to <span class="mono">ci</span><br><span style="color:#8b949e;font-size:12px">atomic, if HEAD = c1a07e4</span></span></label>
+            <label style="display:flex;gap:10px;align-items:flex-start"><input type="radio" name="m" style="accent-color:#1f6feb;margin-top:3px"><span>Pull request to <span class="mono">ci</span><br><span style="color:#8b949e;font-size:12px">branch ci-edit/blackbone-…</span></span></label>
+            <div style="display:flex;flex-direction:column;gap:5px"><label for="msg" style="color:#8b949e;font-size:12px">Commit message</label>
+              <textarea id="msg" rows="3" style="background:#0d1117;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:8px 10px;font:inherit;resize:vertical">ci(build): sign after package; package needs prepare</textarea></div>
+          </div>
+          <div style="padding:12px 16px;border-top:1px solid #30363d;display:flex;gap:10px;align-items:center">
+            <button type="button" style="background:#238636;color:#fff;border:0;border-radius:6px;padding:9px 18px;font:inherit;font-weight:500">Write</button>
+            <span style="font-size:12px;color:#8b949e">as blackbone</span>
+          </div>
+        </form>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return { conc: 'build-${{ github.ref }}' }; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+import dagre from "@dagrejs/dagre";
+import type { Edge, Node } from "@xyflow/react";
+import type { CiFile } from "@shared/schemas";
+import { parseUses, parseWorkflow, type JobInfo } from "@/lib/yaml/workflow";
+
+export const CI = "ci";
+export const fileKey = (f: { branch: string; path: string }) => `${f.branch}:${f.path}`;
+export const fileName = (path: string) => path.split("/").pop()!;
+export const nodeId = (fk: string, job: string) => `${fk}#${job}`;
+export const splitNode = (id: string) => {
+  const i = id.lastIndexOf("#");
+  return { fk: id.slice(0, i), job: id.slice(i + 1) };
+};
+
+export type Layout = { v: 1; groups: Record<string, { x: number; y: number }>; nodes: Record<string, { x: number; y: number }> };
+export const parseLayout = (t: string | null): Layout | null => {
+  try {
+    const j = t ? JSON.parse(t) : null;
+    return j && j.v === 1 ? j : null;
+  } catch {
+    return null;
+  }
+};
+
+export type JobNodeData = { job: JobInfo; fk: string; readonly: boolean; highlight?: boolean; issue?: string };
+export type GroupNodeData = { label: string; branch: string; readonly: boolean; error?: string; jobs: number };
+
+const NW = 220, NH = 72, PAD = 24, HEAD = 36, GAP = 80;
+
+export function buildGraph(files: (CiFile & { text: string })[], layout: Layout | null, owner: string, repo: string, highlight: Set<string>) {
+  const nodes: Node[] = [];
+  const edges: Edge[] = [];
+  const order = [...files].sort((a, b) => Number(a.branch === CI) - Number(b.branch === CI) || a.branch.localeCompare(b.branch) || a.path.localeCompare(b.path));
+  let cx = 0;
+  let row: "entry" | "ci" | null = null;
+  const rowY = { entry: 0, ci: 0 };
+  let rowMaxH = 0;
+
+  const ciByPath = new Map(files.filter((f) => f.branch === CI).map((f) => [f.path, fileKey(f)]));
+  const usesEdges: { from: string; toFk: string; ref: string }[] = [];
+
+  for (const f of order) {
+    const fk = fileKey(f);
+    const readonly = f.branch !== CI;
+    const p = parseWorkflow(f.text);
+    const r: "entry" | "ci" = readonly ? "entry" : "ci";
+    if (row !== r) {
+      if (row) rowY.ci = rowY.entry + rowMaxH + GAP * 1.5;
+      row = r;
+      cx = 0;
+      rowMaxH = 0;
+    }
+    const jobs = p.ok ? p.jobs : [];
+    // dagre layout inside the file
+    const g = new dagre.graphlib.Graph();
+    g.setGraph({ rankdir: "LR", nodesep: 24, ranksep: 60, marginx: PAD, marginy: PAD });
+    g.setDefaultEdgeLabel(() => ({}));
+    for (const j of jobs) g.setNode(j.id, { width: NW, height: NH });
+    for (const j of jobs) for (const n of j.needs) if (jobs.some((x) => x.id === n)) g.setEdge(n, j.id);
+    dagre.layout(g);
+    const pos = new Map<string, { x: number; y: number }>();
+    for (const j of jobs) {
+      const pinned = layout?.nodes[nodeId(fk, j.id)];
+      const d = g.node(j.id);
+      pos.set(j.id, pinned ?? { x: d.x - NW / 2, y: d.y - NH / 2 + HEAD });
+    }
+    const w = Math.max(280, ...[...pos.values()].map((p) => p.x + NW + PAD));
+    const h = Math.max(140, ...[...pos.values()].map((p) => p.y + NH + PAD));
+    const gp = layout?.groups[fk] ?? { x: cx, y: rowY[r] };
+    nodes.push({
+      id: fk, type: "group", position: gp, draggable: true, selectable: false,
+      data: { label: f.path, branch: f.branch, readonly, error: p.ok ? undefined : p.error, jobs: jobs.length } satisfies GroupNodeData,
+      style: { width: w, height: h },
+    });
+    cx += w + GAP;
+    rowMaxH = Math.max(rowMaxH, h);
+    for (const j of jobs) {
+      const id = nodeId(fk, j.id);
+      nodes.push({ id, type: "job", parentId: fk, extent: "parent", position: pos.get(j.id)!, data: { job: j, fk, readonly, highlight: highlight.has(id) } satisfies JobNodeData, draggable: true, connectable: !readonly });
+      for (const n of j.needs)
+        if (jobs.some((x) => x.id === n)) edges.push({ id: `needs:${nodeId(fk, n)}->${id}`, source: nodeId(fk, n), target: id, deletable: !readonly, markerEnd: "arrow" as never, data: { kind: "needs" } });
+      const u = parseUses(j.uses);
+      if (u && u.owner.toLowerCase() === owner.toLowerCase() && u.repo.toLowerCase() === repo.toLowerCase() && ciByPath.has(u.path) && u.ref === CI) usesEdges.push({ from: id, toFk: ciByPath.get(u.path)!, ref: u.ref });
+    }
+  }
+  for (const u of usesEdges) edges.push({ id: `uses:${u.from}->${u.toFk}`, source: u.from, target: u.toFk, targetHandle: "in", deletable: false, selectable: false, data: { kind: "uses" }, style: { strokeDasharray: "6 4" }, label: `@${u.ref}` });
+  return { nodes, edges };
+}

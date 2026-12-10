@@ -5,6 +5,7 @@ import { csrf, repoParams, session } from "./guard";
 import { onGhError } from "./gh";
 import { read, repo } from "./routes/read";
 import { write } from "./routes/write";
+import { ci } from "./routes/ci";
 
 const api = new Hono<HonoEnv>()
   .use(async (c, next) => {
@@ -17,6 +18,7 @@ const api = new Hono<HonoEnv>()
   .use("/r/:o/:r/*", repoParams)
   .route("/r/:o/:r", repo)
   .route("/r/:o/:r", write)
+  .route("/r/:o/:r", ci)
   .notFound((c) => c.json({ error: "not found" }, 404));
 
 const app = new Hono<HonoEnv>()
