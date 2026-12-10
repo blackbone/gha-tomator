@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@actions/workflow-parser':
+        specifier: ^0.3.62
+        version: 0.3.62
       '@dagrejs/dagre':
         specifier: ^3.1.4
         version: 3.1.4
@@ -101,6 +104,14 @@ importers:
         version: 4.172.1(@types/node@26.6.11)(vitest@5.1.2(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))
 
 packages:
+
+  '@actions/expressions@0.3.62':
+    resolution: {integrity: sha512-z3cIOc3phey4kAUZeVQaAlphewdR3UGp68wyC9KKypMGS4RYTi+jr/qxTzKGV+CI5HIb7WwJn/8yuORNyOuV2w==}
+    engines: {node: '>= 20'}
+
+  '@actions/workflow-parser@0.3.62':
+    resolution: {integrity: sha512-Y+vzxXYDcx3KqoyA8WDxmwWC9kH2e6SLpdSNG7CxDh5qfPDrOIkuqhRdYPwm/aolmXts0/h5tIVQbBoC8vjPkA==}
+    engines: {node: '>= 20'}
 
   '@cloudflare/kv-asset-handler@0.5.1':
     resolution: {integrity: sha512-48OysfSW3MkQY1XjkhkpPkgrEkOvgfoyHzA2eyX5wpzFpijC02uWigv3hkNdJdT3C7ybW/U17yYHXeR68pLeww==}
@@ -1055,6 +1066,10 @@ packages:
     resolution: {integrity: sha512-ei8Aos7ja0weRpFzJnEA9UHJ/7XQmqglbRwnf2ATjcB9Wq874VKH9kfjjirM6UhU2/E5fFYadylyhFldcqSidQ==}
     engines: {node: '>=18'}
 
+  cronstrue@2.59.0:
+    resolution: {integrity: sha512-YKGmAy84hKH+hHIIER07VCAHf9u0Ldelx1uU6EBxsRPDXIA1m5fsKmJfyC3xBhw6cVC/1i83VdbL4PvepTrt8A==}
+    hasBin: true
+
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
 
@@ -1670,6 +1685,14 @@ packages:
         optional: true
 
 snapshots:
+
+  '@actions/expressions@0.3.62': {}
+
+  '@actions/workflow-parser@0.3.62':
+    dependencies:
+      '@actions/expressions': 0.3.62
+      cronstrue: 2.59.0
+      yaml: 2.9.1
 
   '@cloudflare/kv-asset-handler@0.5.1': {}
 
@@ -2327,6 +2350,8 @@ snapshots:
   cookie-es@3.1.1: {}
 
   cookie@1.1.1: {}
+
+  cronstrue@2.59.0: {}
 
   csstype@3.2.4: {}
 
