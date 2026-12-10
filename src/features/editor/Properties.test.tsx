@@ -32,10 +32,27 @@ const select = (job: string) => act(() => store.select({ fileKey: B, nodeId: `${
 const input = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 
 describe("Properties", () => {
-  it("shows needs as plain chips: editing them is done with arrows on the canvas", () => {
+  it("removes a needs entry with the chip's ×", () => {
     select("test");
     expect(within(screen.getByRole("list", { name: "needs" })).getByText("lint")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /needs/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove needs lint" }));
+    expect(store.getState().texts[B]).not.toContain("needs:");
+    expect(screen.queryByRole("list", { name: "needs" })).toBeNull();
+  });
+
+  it("disables the needs × without push permission", () => {
+    cleanup();
+    render(<Properties store={store} canWrite={false} onDelete={onDelete} />);
+    select("test");
+    expect((screen.getByRole("button", { name: "Remove needs lint" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("trailing spaces over the same value write nothing and are cleared", () => {
+    select("test");
+    fireEvent.change(input("name"), { target: { value: "Test  " } });
+    fireEvent.blur(input("name"));
+    expect(store.getState().texts[B]).toBe(BUILD);
+    expect(input("name").value).toBe("Test");
   });
 
   it("Escape reverts the draft without editing the file", () => {
