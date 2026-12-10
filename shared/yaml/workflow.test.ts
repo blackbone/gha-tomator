@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addJob, deleteJob, parseWorkflow, setField, setNeeds } from "./workflow";
+import { addJob, deleteJob, jobLines, parseWorkflow, setField, setNeeds } from "./workflow";
 import { validateWorkflow, cycleIfConnect } from "./validate";
 
 const FIX = `# top comment
@@ -150,5 +150,16 @@ describe("validate", () => {
     expect(validateWorkflow("f", t).map((i) => i.message)).toContain("needs cycle: a → b → a");
     expect(cycleIfConnect([{ id: "a", needs: [] }, { id: "b", needs: ["a"] }, { id: "c", needs: ["b"] }], "c", "a")).toEqual(["a", "c", "b", "a"]);
     expect(validateWorkflow("f", FIX)).toEqual([]);
+  });
+});
+
+describe("jobLines", () => {
+  it("maps each job key to its 1-based line, CRLF included", () => {
+    expect([...jobLines("on: push\njobs:\n  a:\n    runs-on: x\n\n  # c\n  b:\n    runs-on: x\n")]).toEqual([["a", 3], ["b", 7]]);
+    expect(jobLines("on: push\r\njobs:\r\n  a:\r\n    runs-on: x\r\n  b: {}\r\n").get("b")).toBe(5);
+  });
+  it("is empty without a readable jobs mapping", () => {
+    expect(jobLines("on: push\n").size).toBe(0);
+    expect(jobLines("- a\n").size).toBe(0);
   });
 });

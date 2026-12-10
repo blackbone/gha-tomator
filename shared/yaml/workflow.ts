@@ -134,6 +134,21 @@ export function parseWorkflow(text: string): ParsedWorkflow {
   return { ok: true, name: scalarStr(get(top, "name")?.value), jobs, on: (top.toJSON() as any)?.on, runName: scalarStr(get(top, "run-name")?.value) };
 }
 
+/** 1-based line of each job key (source order), for the YAML tab; empty when `jobs:` cannot be read. */
+export function jobLines(text: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const jm = jobsMap(parse(text));
+  if (typeof jm === "string") return out;
+  let line = 1, at = 0;
+  for (const p of jm.items as Pair<Node>[]) {
+    const id = keyOf(p), off = p.key?.range?.[0];
+    if (!id || off === undefined) continue;
+    for (; at < off; at++) if (text.charCodeAt(at) === 10) line++;
+    out.set(id, line);
+  }
+  return out;
+}
+
 class PatchError extends Error {}
 export { PatchError };
 
