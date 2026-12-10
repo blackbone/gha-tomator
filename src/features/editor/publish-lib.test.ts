@@ -28,6 +28,12 @@ describe("publishBody", () => {
       baseHead: SHA, mode: "commit", message: "msg",
     });
   });
+
+  it("drops a file created and deleted again", () => {
+    const gone = { path: ".github/workflows/tmp.yml", before: "", after: null };
+    expect(publishBody([gone, { path: P, before: WF, after: null }], SHA, "pr", "m").files).toEqual([{ path: P, content: null }]);
+    expect(defaultMessage([gone, { path: P, before: WF, after: null }])).toBe("ci(build): delete build.yml");
+  });
 });
 
 describe("defaultMessage", () => {

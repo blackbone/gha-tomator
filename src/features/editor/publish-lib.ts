@@ -6,8 +6,11 @@ import { fileName } from "./model";
 /** A ci file as loaded (`before`, "" when new) and as edited (`after`, null when deleted). */
 export type Changed = { path: string; before: string; after: string | null };
 
+/** Text differs, and it isn't a file created and deleted again in this session (that path doesn't exist on ci). */
+const isChanged = (f: Changed) => f.after !== f.before && !(f.before === "" && f.after === null);
+
 export const publishBody = (changed: Changed[], baseHead: string, mode: PublishBody["mode"], message: string): PublishBody => ({
-  files: changed.filter((f) => f.after !== f.before).map((f) => ({ path: f.path, content: f.after })),
+  files: changed.filter(isChanged).map((f) => ({ path: f.path, content: f.after })),
   baseHead,
   mode,
   message,
@@ -42,7 +45,7 @@ const stem = (path: string) => fileName(path).replace(/\.(ya?ml|json)$/, "");
 
 /** e.g. `ci(build): add job sign; package needs prepare`; several files: `ci(build, test): build: …; test: …`. */
 export function defaultMessage(changed: Changed[]): string {
-  const files = changed.filter((f) => f.after !== f.before);
+  const files = changed.filter(isChanged);
   const scope = files.map((f) => stem(f.path)).join(", ");
   const body = files.length === 1 ? summary(files[0]!) : files.map((f) => `${stem(f.path)}: ${summary(f)}`).join("; ");
   return `ci(${scope}): ${body}`.slice(0, 5000);
