@@ -110,6 +110,17 @@ describe("GET /runs/:id/result", () => {
     expect((await get("/api/r/octo/repo/runs/9/result")).status).toBe(410);
   });
 
+  it("502 when the signed-URL download fails", async () => {
+    mockGitHub({
+      [`GET ${RUN}/artifacts?name=result`]: () => Response.json({ artifacts: [{ id: 3, name: "result", expired: false }] }),
+      [`GET ${API}/repos/octo/repo/actions/artifacts/3/zip`]: () => new Response(null, { status: 302, headers: { location: SIGNED } }),
+      [`GET ${SIGNED}`]: () => new Response(null, { status: 403 }),
+    });
+    const res = await get("/api/r/octo/repo/runs/9/result");
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ message: "artifact download 403" });
+  });
+
   it("rejects non-JSON", async () => {
     mock(zipSync({ "result.json": strToU8("not json") }));
     expect(await result()).toEqual({ result: null, error: "result.json is not JSON" });
