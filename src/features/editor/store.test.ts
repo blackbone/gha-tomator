@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CiTree } from "@shared/schemas";
-import { createEditorStore } from "./store";
+import { createEditorStore, useEditor } from "./store";
+
+// No DOM renderer is installed: capture what the hook hands to React instead.
+const uses = vi.hoisted(() => ({ subscribe: null as null | ((l: () => void) => () => void), snapshot: null as null | (() => unknown) }));
+vi.mock("react", () => ({
+  useSyncExternalStore: (subscribe: (l: () => void) => () => void, snapshot: () => unknown) => {
+    uses.subscribe = subscribe;
+    uses.snapshot = snapshot;
+    return snapshot();
+  },
+}));
 
 const BUILD = `on: workflow_call
 jobs:
@@ -80,7 +90,7 @@ describe("editor store", () => {
 
   it("rejects cross-file, read-only and self connect", () => {
     const s = make();
-    expect(s.connect(n(B, "lint"), n(D, "ship"))).toMatchObject({ ok: false });
+    expect(s.connect(n(B, "lint"), n(D, "ship"))).toEqual({ ok: false, error: expect.stringMatching(/same file/) });
     expect(s.connect(n(B, "lint"), n(E, "call"))).toEqual({ ok: false, error: expect.stringMatching(/read-only/) });
     expect(s.connect(n(E, "call"), n(E, "call"))).toEqual({ ok: false, error: expect.stringMatching(/read-only/) });
     expect(s.connect(n(B, "lint"), n(B, "lint"))).toMatchObject({ ok: false });
@@ -108,6 +118,13 @@ describe("editor store", () => {
     expect(changedLines(c!.before, c!.after)).toEqual({ removed: ["    needs: lint"], added: [] });
   });
 
+  it("rejects cross-file and read-only disconnect", () => {
+    const s = make();
+    expect(s.disconnect(n(D, "lint"), n(B, "test"))).toEqual({ ok: false, error: expect.stringMatching(/same file/) });
+    expect(s.disconnect(n(E, "x"), n(E, "call"))).toEqual({ ok: false, error: expect.stringMatching(/read-only/) });
+    expect(s.changedFiles()).toEqual([]);
+  });
+
   it("addJob and deleteJob update changedFiles", () => {
     const s = make();
     expect(s.addJob(D, "smoke")).toEqual({ ok: true });
@@ -116,8 +133,11 @@ describe("editor store", () => {
     expect(s.addJob(D, "smoke")).toMatchObject({ ok: false, error: "job smoke already exists" });
 
     s.select({ fileKey: B, nodeId: n(B, "lint") });
+    s.move(n(B, "lint"), 5, 5);
+    s.move(n(B, "pkg"), 6, 6);
     expect(s.deleteJob(n(B, "lint"))).toEqual({ ok: true });
     expect(s.getState().selection).toEqual({ fileKey: B });
+    expect(s.layout().nodes).toEqual({ [n(B, "pkg")]: { x: 6, y: 6 } });
     const build = s.changedFiles().find((c) => c.path.endsWith("build.yml"))!;
     expect(build.after).not.toContain("lint");
     expect(s.changedFiles()).toHaveLength(2);
@@ -174,6 +194,14 @@ describe("editor store", () => {
     newer.setField(n(B, "lint"), "name", "L");
     expect(JSON.parse(mem.get("gk:editor:acme/app")!).baseHead).toBe("a".repeat(40)); // still the base the edits came from
 
+    // reverting every restored edit rebases the session onto the current HEAD
+    newer.setText(B, BUILD);
+    expect(newer.dirty()).toBe(false);
+    expect(newer.getState().restoredFromOlderBase).toBe(false);
+    newer.addJob(B, "later");
+    expect(JSON.parse(mem.get("gk:editor:acme/app")!).baseHead).toBe("b".repeat(40));
+    expect(newer.getState().restoredFromOlderBase).toBe(false);
+
     newer.reset(tree("c".repeat(40)));
     expect(mem.has("gk:editor:acme/app")).toBe(false);
     expect(newer.dirty()).toBe(false);
@@ -205,5 +233,24 @@ describe("editor store", () => {
     expect(s.changedFiles()).toEqual([]);
     expect(s.layout()).toEqual({ v: 1, groups: {}, nodes: {} });
     expect(mem.size).toBe(0);
+  });
+});
+
+describe("useEditor", () => {
+  it("returns the selected field, notifies on change and stays stable on unrelated changes", () => {
+    const s = make();
+    expect(useEditor(s)).toBe(s.getState());
+    expect(useEditor(s, (st) => st.texts)).toBe(s.getState().texts);
+    const l = vi.fn();
+    const off = uses.subscribe!(l);
+    const before = uses.snapshot!();
+    s.select({ fileKey: B });
+    expect(l).toHaveBeenCalledTimes(1);
+    expect(uses.snapshot!()).toBe(before); // texts untouched: React skips the re-render
+    s.addJob(B, "x");
+    expect(l).toHaveBeenCalledTimes(2);
+    expect(uses.snapshot!()).not.toBe(before);
+    expect(uses.snapshot!()).toBe(s.getState().texts);
+    off();
   });
 });

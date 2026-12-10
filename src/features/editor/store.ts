@@ -79,10 +79,9 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     return out;
   }
 
-  function persist() {
+  function persist(texts: Record<string, string>) {
     const st = storage();
     if (!st) return;
-    const texts = Object.fromEntries(Object.entries(s.texts).filter(([fk, t]) => t !== s.original[fk]));
     try {
       if (Object.keys(texts).length) st.setItem(key, JSON.stringify({ baseHead: editBase, texts } satisfies Saved));
       else st.removeItem(key);
@@ -102,8 +101,12 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
 
   function writeText(fk: string, text: string, patch: Partial<EditorState> = {}): OpResult {
     if (text === s.texts[fk]) return succeed(patch);
-    const r = succeed({ ...patch, texts: { ...s.texts, [fk]: text } });
-    persist();
+    const texts = { ...s.texts, [fk]: text };
+    const changed = Object.fromEntries(Object.entries(texts).filter(([k, t]) => t !== s.original[k]));
+    // every restored edit reverted: new edits are based on the current HEAD
+    if (!Object.keys(changed).length) editBase = s.tree?.baseHead ?? null;
+    const r = succeed({ ...patch, texts, restoredFromOlderBase: editBase !== (s.tree?.baseHead ?? null) });
+    persist(changed);
     return r;
   }
 
@@ -185,6 +188,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
       const a = splitNode(source), b = splitNode(target);
       const d = denied(b.fk);
       if (d) return fail(d);
+      if (a.fk !== b.fk) return fail("jobs can only be connected inside the same file");
       const t = jobsOf(b.fk)?.find((j) => j.id === b.job);
       if (!t) return fail(`job ${b.job} not found`);
       return patch(b.fk, (text) => wf.setNeeds(text, b.job, t.needs.filter((n) => n !== a.job)));
@@ -198,7 +202,10 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     },
     deleteJob(id: string): OpResult {
       const { fk, job } = splitNode(id);
-      return patch(fk, (text) => wf.deleteJob(text, job), s.selection.nodeId === id ? { selection: { fileKey: fk } } : undefined);
+      const { [id]: _, ...nodes } = s.positions.nodes;
+      const extra: Partial<EditorState> = { positions: { ...s.positions, nodes } };
+      if (s.selection.nodeId === id) extra.selection = { fileKey: fk };
+      return patch(fk, (text) => wf.deleteJob(text, job), extra);
     },
     /** YAML tab: replace the whole text (may be invalid YAML; the graph shows the parse error). */
     setText(fk: string, text: string): OpResult {
