@@ -1,14 +1,15 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { api, ApiError, errorText, repoPath } from "@/api/client";
-import { orgSsoUrl } from "@/api/sso";
+import { api, errorText, repoPath } from "@/api/client";
 import type { Installation, Perms, RepoItem, Run } from "@/api/types";
 import { Page } from "@/components/Layout";
 import { Alert, Button, Input, Pill } from "@/components/ui";
 import { StatusText } from "@/components/status";
 import { useMe } from "@/features/auth/auth";
 import { ago } from "@/lib/utils";
+import { orgSsoUrl } from "@/api/sso";
+import { ErrorText, ssoUrlOf } from "@/components/ErrorText";
 
 export const access = (p?: Perms) => (!p ? "—" : p.admin ? "admin" : p.maintain ? "maintain" : p.push ? "write" : p.triage ? "triage" : "read");
 const installUrl = (slug: string | null | undefined) => (slug ? `https://github.com/apps/${slug}/installations/new` : "https://github.com/settings/installations");
@@ -37,11 +38,6 @@ function LastRun({ repo }: { repo: RepoItem }) {
     </span>
   );
 }
-
-const ssoUrlOf = (e: unknown) => (e instanceof ApiError ? e.ssoUrl : undefined);
-const SsoNotice = ({ org, url }: { org: string; url: string }) => (
-  <Alert kind="warn"><a href={url} target="_blank" rel="noreferrer">Authorize for {org} (SAML SSO) ↗</a></Alert>
-);
 
 const PREVIEW = 5;
 function Group({ inst, me, filter, slug, ssoHidden }: { inst: Installation; me: string; filter: string; slug: string | null; ssoHidden: boolean }) {
@@ -76,7 +72,7 @@ function Group({ inst, me, filter, slug, ssoHidden }: { inst: Installation; me: 
         <div className="flex-1" />
         <a href={inst.html_url} target="_blank" rel="noreferrer" className="text-xs">Manage on GitHub ↗</a>
       </div>
-      {sso && <div className="p-3"><SsoNotice org={inst.account.login} url={sso} /></div>}
+      {sso && <div className="p-3"><Alert kind="warn"><a href={sso} target="_blank" rel="noreferrer">Authorize for {inst.account.login} (SAML SSO) ↗</a></Alert></div>}
       {q.isError && !ssoUrl && <div className="p-3"><Alert>{errorText(q.error)}</Alert></div>}
       {q.isPending && <div className="px-4 py-3 border-t border-border-soft text-fg-muted text-[13px]">Loading…</div>}
       {shown.map((r) => (
@@ -108,13 +104,13 @@ function Group({ inst, me, filter, slug, ssoHidden }: { inst: Installation; me: 
 export function Repos() {
   const me = useMe().data!;
   const [filter, setFilter] = useState("");
-  const q = useQuery({ queryKey: ["installations"], queryFn: () => api<{ total: number; installations: Installation[]; sso_partial?: string[] }>("/api/installations") });
-  const ssoOrgs = useMemo(() => new Set(q.data?.sso_partial), [q.data]);
-  const ssoUrl = ssoUrlOf(q.error);
+  const q = useQuery({ queryKey: ["installations"], queryFn: () => api<{ total: number; installations: Installation[] }>("/api/installations") });
   const insts = useMemo(
     () => [...(q.data?.installations ?? [])].sort((a, b) => (a.account.login === me.login ? -1 : b.account.login === me.login ? 1 : a.account.login.localeCompare(b.account.login))),
     [q.data, me.login],
   );
+  // org ids the installations list hid or flagged until the token is SAML-authorized
+  const ssoOrgs = useMemo(() => new Set((q.data as { sso_partial?: string[] } | undefined)?.sso_partial), [q.data]);
 
   if (q.isSuccess && !insts.length)
     return (
@@ -139,7 +135,7 @@ export function Repos() {
       </div>
       <Input aria-label="Search repositories" placeholder="Search repositories" value={filter} onChange={(e) => setFilter(e.target.value)} className="py-2" autoFocus />
       {q.isPending && <div className="text-fg-muted">Loading installations…</div>}
-      {q.isError && <Alert>{errorText(q.error)}{ssoUrl && <> · <a href={ssoUrl} target="_blank" rel="noreferrer">Authorize ↗</a></>}</Alert>}
+      {q.isError && <Alert><ErrorText error={q.error} /></Alert>}
       {[...ssoOrgs].some((id) => !insts.some((i) => String(i.account.id) === id)) && <Alert kind="warn">Some organizations are hidden until you authorize your token for their SAML SSO on GitHub.</Alert>}
       {insts.map((i) => <Group key={i.id} inst={i} me={me.login} filter={filter.trim()} slug={me.appSlug} ssoHidden={ssoOrgs.has(String(i.account.id))} />)}
       <span className="text-xs text-fg-subtle">Only repos where the App is installed and you have access are listed. Read-only repos show workflows and runs, without Run or Publish.</span>

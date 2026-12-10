@@ -49,16 +49,19 @@ export async function graphql<T>(c: C, query: string, variables: Record<string, 
   return r.data as T;
 }
 
+/** List endpoints flag orgs whose results GitHub hid until the token is SAML-authorized: adds `sso_partial` to object bodies. */
+export function withSsoPartial(out: unknown, ssoHeader: string | null) {
+  const orgs = parseSso(ssoHeader).orgs;
+  return orgs && out && typeof out === "object" && !Array.isArray(out) ? { ...out, sso_partial: orgs } : out;
+}
+
 /** GET passthrough with ETag: forwards If-None-Match, returns 304 as is. */
 export async function passthrough(c: C, path: string, pick?: (j: any) => unknown) {
   const r = await ghFetch(c, path, { etag: c.req.header("if-none-match") });
   if (r.status === 304) return c.body(null, 304, { ETag: r.headers.get("etag") ?? "" });
   if (!r.ok) throw await ghError(r);
   const j = await r.json();
-  const out = pick ? pick(j) : j;
-  // list endpoints flag orgs whose results were hidden until the token is SAML-authorized
-  const orgs = parseSso(r.headers.get("x-github-sso")).orgs;
-  return c.json(orgs && out && typeof out === "object" && !Array.isArray(out) ? { ...out, sso_partial: orgs } : out, 200, r.headers.get("etag") ? { ETag: r.headers.get("etag")! } : {});
+  return c.json(withSsoPartial(pick ? pick(j) : j, r.headers.get("x-github-sso")), 200, r.headers.get("etag") ? { ETag: r.headers.get("etag")! } : {});
 }
 
 export function onGhError(err: Error, c: C) {
