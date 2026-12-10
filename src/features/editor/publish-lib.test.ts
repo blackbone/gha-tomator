@@ -113,6 +113,13 @@ describe("rebase of an already written edit", () => {
   });
 });
 
+describe("rebase of a file put back after an upstream delete", () => {
+  it("treats the empty original as a new file: no merge into a file ci created again", () => {
+    expect(rebase("", "mine: 1\n", "theirs: 1\n")).toEqual({ ok: false, conflict: "overlap" });
+    expect(rebase("", "mine: 1\n", null)).toEqual({ ok: true, text: "mine: 1\n" });
+  });
+});
+
 describe("rebaseAll", () => {
   const tree = (files: { path: string; text: string }[]) => ({ baseHead: "b".repeat(40), defaultBranch: "master", layout: null, skipped: [], files: files.map((f) => ({ branch: "ci", oid: "", ...f })) });
   const lines = Array.from({ length: 20 }, (_, i) => `l${i}`).join("\n") + "\n";

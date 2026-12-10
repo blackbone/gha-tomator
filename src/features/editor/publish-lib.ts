@@ -56,8 +56,9 @@ export type Rebased = { ok: true; text: string } | { ok: false; conflict: "delet
 
 /** Re-apply the local edit (original → edited) onto the fresh upstream text; null original = new file, null fresh = absent upstream. */
 export function rebase(original: string | null, edited: string, fresh: string | null): Rebased {
-  // new file: fine while upstream still lacks it (or created the same text); never merge into someone else's file
-  if (original === null) return fresh === null || fresh === edited ? { ok: true, text: edited } : { ok: false, conflict: "overlap" };
+  // new file (null, or "" for one put back after an upstream delete): fine while upstream still lacks it (or created the same text);
+  // never merge into someone else's file
+  if (!original) return fresh === null || fresh === edited ? { ok: true, text: edited } : { ok: false, conflict: "overlap" };
   if (fresh === null) return { ok: false, conflict: "deleted" };
   // upstream already has the edit (e.g. our own write whose response was lost)
   if (fresh === original || fresh === edited) return { ok: true, text: edited };

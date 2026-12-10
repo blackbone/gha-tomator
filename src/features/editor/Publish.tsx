@@ -97,13 +97,12 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
       setOutcome(null);
     });
 
-  // after a lost response: ci moved → treat as stale (our commit or someone else's); unmoved → a commit wasn't written and
-  // Write can be retried, but a PR never moves ci, so in PR mode the outcome stays unknown (check open pull requests)
+  // after a lost commit response: ci moved → treat as stale (our commit or someone else's); unmoved → nothing was written, Write can be retried.
+  // Not offered for a PR: it never moves ci, so ci tells nothing about it (the banner links open pull requests instead).
   const reload = () =>
     run("reload", async () => {
       const fresh = await fetchTree();
-      if (fresh.baseHead !== baseHead) setOutcome({ kind: "stale", head: fresh.baseHead });
-      else if (outcome?.kind === "unknown" && outcome.mode === "commit") setOutcome(null);
+      setOutcome(fresh.baseHead !== baseHead ? { kind: "stale", head: fresh.baseHead } : null);
     });
 
   const errors = issues?.length ?? 0;
@@ -183,8 +182,11 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
                 Network error: unknown whether the write went through. Edits kept;{" "}
                 {outcome.mode === "pr" ? `a pull request doesn't move ${CI}, so check open pull requests before retrying.` : `reload ${CI} to check before retrying.`}
               </span>
-              {outcome.mode === "pr" && link(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`, "Open pull requests ↗")}
-              <Button size="sm" disabled={!!busy} onClick={reload}>{busy === "reload" ? "Reloading…" : `Reload ${CI}`}</Button>
+              {outcome.mode === "pr" ? (
+                link(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`, "Open pull requests ↗")
+              ) : (
+                <Button size="sm" disabled={!!busy} onClick={reload}>{busy === "reload" ? "Reloading…" : `Reload ${CI}`}</Button>
+              )}
             </div>
           </Alert>
         )}

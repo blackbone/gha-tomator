@@ -358,20 +358,19 @@ describe("Publish screen", () => {
     expect(m.store!.getState().texts[B]).toBe(EDITED);
   });
 
-  it("in PR mode keeps the unknown outcome after reload with an unmoved ci, and links open pull requests", async () => {
+  it("in PR mode keeps the unknown outcome and links open pull requests instead of a ci reload", async () => {
     publish.mockRejectedValue(new TypeError("Failed to fetch"));
     await open();
     fireEvent.click(screen.getByLabelText(/Pull request to ci/));
     fireEvent.click(write());
     expect(await screen.findByText(/a pull request doesn't move ci/)).toBeTruthy();
     expect(screen.getByRole("link", { name: /Open pull requests/ }).getAttribute("href")).toBe("https://github.com/acme/app/pulls");
+    // a moved or unmoved ci says nothing about a PR: no Reload that could turn this into "rejected" or clear it
+    expect(screen.queryByRole("button", { name: "Reload ci" })).toBeNull();
     // the outcome belongs to the PR that was sent, not to the radio picked afterwards
     fireEvent.click(screen.getByLabelText(/Commit to ci/));
     expect(screen.getByText(/a pull request doesn't move ci/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Reload ci" }));
-    await vi.waitFor(() => expect((screen.getByRole("button", { name: "Reload ci" }) as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.getByText(/unknown whether the write went through/)).toBeTruthy();
-    expect(m.api).toHaveBeenCalledWith("/api/r/acme/app/ci-tree");
+    expect(screen.queryByRole("button", { name: "Reload ci" })).toBeNull();
   });
 
   it("after a lost response treats a moved ci as stale", async () => {
