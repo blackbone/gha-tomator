@@ -26,10 +26,35 @@ export function findCycle(jobs: Pick<JobInfo, "id" | "needs">[]): string[] | nul
   return null;
 }
 
-/** Would adding `target needs source` create a cycle? Returns the cycle or null. */
-export function cycleIfConnect(jobs: Pick<JobInfo, "id" | "needs">[], source: string, target: string) {
+/**
+ * Would adding `target needs source` create a cycle? Returns the closed cycle it would make (needs direction,
+ * starting at target) or null. Only paths through the new edge count: a cycle already in the file does not block it.
+ */
+export function cycleIfConnect(jobs: Pick<JobInfo, "id" | "needs">[], source: string, target: string): string[] | null {
   if (source === target) return [source, source];
-  return findCycle(jobs.map((j) => (j.id === target ? { ...j, needs: [...j.needs, source] } : j)));
+  const deps = new Map(jobs.map((j) => [j.id, j.needs]));
+  const seen = new Set<string>();
+  // does `id` already depend on target through needs?
+  const path = (id: string): string[] | null => {
+    if (id === target) return [id];
+    if (seen.has(id)) return null;
+    seen.add(id);
+    for (const d of deps.get(id) ?? []) {
+      const p = path(d);
+      if (p) return [id, ...p];
+    }
+    return null;
+  };
+  const p = path(source);
+  return p && [target, ...p];
+}
+
+/**
+ * Banner text for a connect rejected by `cycleIfConnect`: the cycle in arrow direction (dependency → dependent),
+ * starting at the edge's target, e.g. "Edge package → prepare rejected: cycle prepare → compile → package → prepare".
+ */
+export function cycleMessage(source: string, target: string, cycle: string[]) {
+  return `Edge ${source} → ${target} rejected: cycle ${[...cycle].reverse().join(" → ")}`;
 }
 
 export type Issue = { path: string; job?: string; message: string; line?: number };

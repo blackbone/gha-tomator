@@ -105,6 +105,7 @@ describe("editor store", () => {
     expect(r.ok).toBe(false);
     const cycle = !r.ok ? r.cycle : undefined;
     expect(new Set(cycle)).toEqual(new Set([n(B, "lint"), n(B, "test")]));
+    expect(s.getState().error).toBe("Edge test → lint rejected: cycle lint → test → lint");
     expect(s.getState().highlight).toEqual(new Set(cycle));
     expect(s.changedFiles()).toEqual([]);
     s.clearError();

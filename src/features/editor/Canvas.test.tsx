@@ -1,15 +1,19 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
-import type { Node } from "@xyflow/react";
+import type { Connection, Edge, Node } from "@xyflow/react";
 import type { CiTree } from "@shared/schemas";
 import { Canvas } from "./Canvas";
 import { createEditorStore, type EditorStore } from "./store";
 
 type FlowProps = {
   nodes: Node[];
+  edges: Edge[];
   nodesDraggable: boolean;
-  deleteKeyCode: string | null;
+  nodesConnectable: boolean;
+  deleteKeyCode: string[] | null;
+  onConnect: (c: Connection) => void;
+  onBeforeDelete: (p: { nodes: Node[]; edges: Edge[] }) => Promise<boolean>;
   onNodeDragStop: (e: unknown, node: Node, nodes: Node[]) => void;
   onNodeClick: (e: unknown, node: Node) => void;
   onPaneClick: () => void;
@@ -63,9 +67,65 @@ describe("Canvas", () => {
     expect(node(B).position).toEqual({ x: 300, y: 400 });
   });
 
-  it("turns off keyboard deletion, which would only drop nodes locally", () => {
-    show();
+  it("enables connect and delete keys only with write access", () => {
+    show(false);
     expect(flow.props.deleteKeyCode).toBeNull();
+    expect(flow.props.nodesConnectable).toBe(false);
+    cleanup();
+    show();
+    expect(flow.props.deleteKeyCode).toEqual(["Delete", "Backspace"]);
+    expect(flow.props.nodesConnectable).toBe(true);
+  });
+
+  it("connects through the store and highlights a rejected cycle", () => {
+    show();
+    act(() => flow.props.onConnect({ source: `${B}#test`, target: `${B}#lint`, sourceHandle: null, targetHandle: null }));
+    expect(store.getState().error).toBe("Edge test → lint rejected: cycle lint → test → lint");
+    expect(node(`${B}#lint`).data.highlight).toBe(true);
+    expect(store.getState().texts[B]).toBe(BUILD);
+  });
+
+  it("routes deletions to the store and never deletes locally", async () => {
+    show();
+    const edge = flow.props.edges.find((e) => e.type === "needs")!;
+    expect(edge).toMatchObject({ source: `${B}#lint`, target: `${B}#test`, deletable: true });
+    let r!: boolean;
+    await act(async () => void (r = await flow.props.onBeforeDelete({ nodes: [], edges: [edge] })));
+    expect(r).toBe(false);
+    expect(store.getState().texts[B]).not.toContain("needs:");
+    expect(flow.props.edges).toEqual([]);
+
+    vi.stubGlobal("confirm", () => true);
+    // a deleted node arrives with its connected edges: only the job is deleted
+    await act(async () => void (r = await flow.props.onBeforeDelete({ nodes: [node(`${B}#lint`)], edges: [edge] })));
+    vi.unstubAllGlobals();
+    expect(r).toBe(false);
+    expect(store.getState().texts[B]).not.toContain("lint:");
+  });
+
+  it("deletes a mixed selection: selected jobs and the needs edges that do not touch them", async () => {
+    show();
+    act(() => void store.setText(B, `${BUILD}  pkg:\n    needs: test\n    runs-on: ubuntu-latest\n`));
+    const edge = (src: string) => flow.props.edges.find((e) => e.source === `${B}#${src}`)!;
+    vi.stubGlobal("confirm", () => true);
+    // job lint + unrelated edge test → pkg; React Flow adds lint → test, which goes with the job
+    await act(async () => void (await flow.props.onBeforeDelete({ nodes: [node(`${B}#lint`)], edges: [edge("test"), edge("lint")] })));
+    vi.unstubAllGlobals();
+    const text = store.getState().texts[B]!;
+    expect(text).not.toContain("lint:");
+    expect(text).not.toContain("needs:");
+    expect(text).toContain("pkg:");
+  });
+
+  it("deletes every selected job after one confirmation", async () => {
+    show();
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    await act(async () => void (await flow.props.onBeforeDelete({ nodes: [node(`${B}#lint`), node(`${B}#test`)], edges: [] })));
+    vi.unstubAllGlobals();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("jobs lint, test?"));
+    expect(store.getState().texts[B]).not.toMatch(/lint:|test:/);
   });
 
   it("maps clicks to the store selection and keeps it across rebuilds", () => {

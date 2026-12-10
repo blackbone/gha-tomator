@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { structuredPatch } from "diff";
-import type { CiTree } from "@shared/schemas";
+import type { CiFile, CiTree } from "@shared/schemas";
 import { api } from "@/api/client";
 import { ErrorText } from "@/components/ErrorText";
 import { Page } from "@/components/Layout";
@@ -13,6 +13,7 @@ import { Canvas } from "./Canvas";
 import { FileList } from "./FileList";
 import { CI, fileKey } from "./model";
 import { createEditorStore, useEditor, type ChangedFile, type EditorStore } from "./store";
+import { ErrorBanner, Toolbar } from "./Toolbar";
 
 type PublishFn = (files: ChangedFile[]) => void;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -63,7 +64,7 @@ function Workspace({ tree, owner, repo, canWrite, onPublish }: { tree: CiTree; o
           <Alert kind="warn">Write access required: you can view the graph, but editing needs push permission on {owner}/{repo}.</Alert>
         </div>
       )}
-      <TopBar store={store} baseHead={tree.baseHead!} changed={changed} onPublish={onPublish} />
+      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={onPublish} />
       <div className="flex-1 min-h-[480px] grid grid-cols-1 md:grid-cols-[220px_1fr] xl:grid-cols-[220px_1fr_280px]">
         <aside className="hidden md:block border-r border-border-soft bg-bg-inset overflow-y-auto">
           <FileList
@@ -79,6 +80,7 @@ function Workspace({ tree, owner, repo, canWrite, onPublish }: { tree: CiTree; o
           <div className="absolute inset-0">
             <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canWrite} />
           </div>
+          <ErrorBanner store={store} />
         </div>
         <aside aria-label="Properties" className="hidden xl:block border-l border-border-soft bg-bg-inset p-4 text-[13px] text-fg-muted">
           Select a job to see its properties.
@@ -88,8 +90,7 @@ function Workspace({ tree, owner, repo, canWrite, onPublish }: { tree: CiTree; o
   );
 }
 
-function TopBar({ store, baseHead, changed, onPublish }: { store: EditorStore; baseHead: string; changed: ChangedFile[]; onPublish?: PublishFn }) {
-  const error = useEditor(store, (s) => s.error);
+function TopBar({ store, files, canWrite, baseHead, changed, onPublish }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish?: PublishFn }) {
   const hunks = useMemo(() => changed.reduce((n, f) => n + structuredPatch(f.path, f.path, f.before, f.after, "", "", { context: 0 }).hunks.length, 0), [changed]);
   const tab = (active: boolean) => cn("px-2.5 py-1 rounded text-[12px]", active ? "bg-muted text-fg" : "text-fg-muted disabled:opacity-50");
   return (
@@ -100,10 +101,8 @@ function TopBar({ store, baseHead, changed, onPublish }: { store: EditorStore; b
         <button role="tab" aria-selected className={tab(true)}>Graph</button>
         <button role="tab" aria-selected={false} disabled className={tab(false)} title="Coming next">YAML</button>
       </div>
-      {/* toolbar area: + Job, Auto layout, Pin layout */}
-      <div className="flex-1 min-w-0">
-        {error && <span role="alert" className="text-[12px] text-bad truncate block">{error}</span>}
-      </div>
+      {canWrite && <Toolbar store={store} files={files} />}
+      <div className="flex-1" />
       <span className="text-[12px] text-fg-muted">{changed.length ? `${plural(hunks, "change")} in ${plural(changed.length, "file")}` : "No changes"}</span>
       <Button variant="primary" size="sm" disabled={!changed.length} onClick={() => onPublish?.(changed)}>Publish…</Button>
     </div>

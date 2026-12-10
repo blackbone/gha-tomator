@@ -97,6 +97,19 @@ describe("GET /runs/:id/result", () => {
     expect(await result()).toEqual({ result: null, error: "result.json missing or > 64 KB" });
   });
 
+  it("rejects an artifact over 1 MB", async () => {
+    mock(zipSync({ "result.json": new Uint8Array(1_000_001) }, { level: 0 }));
+    expect(await result()).toEqual({ result: null, error: "result artifact too large" });
+  });
+
+  it("passes GitHub's status through when the zip request has no Location", async () => {
+    mockGitHub({
+      [`GET ${RUN}/artifacts?name=result`]: () => Response.json({ artifacts: [{ id: 3, name: "result", expired: false }] }),
+      [`GET ${API}/repos/octo/repo/actions/artifacts/3/zip`]: () => new Response(null, { status: 410 }),
+    });
+    expect((await get("/api/r/octo/repo/runs/9/result")).status).toBe(410);
+  });
+
   it("rejects non-JSON", async () => {
     mock(zipSync({ "result.json": strToU8("not json") }));
     expect(await result()).toEqual({ result: null, error: "result.json is not JSON" });

@@ -91,12 +91,14 @@ describe("Editor", () => {
     m.repo = { isPending: false, isError: false, data: { permissions: { push: false } } };
     show();
     expect(await screen.findByText(/Write access required/)).toBeTruthy();
+    expect(screen.queryByText("+ Job")).toBeNull();
   });
 
   it("disables Publish when clean and shows the ci HEAD", async () => {
     show();
     expect(await screen.findByText("ci @ c1a07e4")).toBeTruthy();
     expect(screen.getByText("No changes")).toBeTruthy();
+    expect(screen.getByText("+ Job")).toBeTruthy();
     expect((screen.getByText("Publish…") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText(/Write access required/)).toBeNull();
   });
