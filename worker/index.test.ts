@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import app from "./index";
 import { seal } from "./session";
 import type { Env } from "./env";
@@ -14,6 +14,8 @@ const get = async (path: string) => {
 };
 
 describe("unknown paths", () => {
+  beforeEach(() => vi.clearAllMocks());
+
   it.each(["/api/nope", "/api/r/o/repo/nope"])("%s returns JSON 404, not the SPA", async (path) => {
     const res = await get(path);
     expect(res.status).toBe(404);
