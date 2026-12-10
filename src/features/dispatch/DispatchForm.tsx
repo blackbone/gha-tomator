@@ -1,7 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, ApiError, errorText } from "@/api/client";
+import { api, ApiError } from "@/api/client";
+import { ErrorText } from "@/components/ErrorText";
 import type { Workflow } from "@/api/types";
 import type { DispatchResult } from "@shared/schemas";
 import { Alert, Button, Input, Label, Select } from "@/components/ui";
@@ -77,7 +78,7 @@ export function DispatchForm({ wf, defaultBranch, canWrite }: { wf: Workflow; de
         </Select>
       </div>
       {file.isPending && <div className="text-fg-muted text-[13px]">Loading {wf.path} @ {ref}…</div>}
-      {file.isError && <Alert>{file.error instanceof ApiError && file.error.status === 404 ? `${wf.path} does not exist on ${ref}.` : errorText(file.error)}</Alert>}
+      {file.isError && <Alert>{file.error instanceof ApiError && file.error.status === 404 ? `${wf.path} does not exist on ${ref}.` : <ErrorText error={file.error} />}</Alert>}
       {parsed && "error" in parsed && <Alert>YAML error: {parsed.error}</Alert>}
       {parsed === null && <Alert kind="warn">{wf.path} on {ref} has no workflow_dispatch trigger.</Alert>}
       {inputs.map((i) => <Field key={i.name} i={i} value={vals[i.name] ?? initial(i)} set={(v) => setVals((s) => ({ ...s, [i.name]: v }))} envs={envs.data} />)}
@@ -85,10 +86,10 @@ export function DispatchForm({ wf, defaultBranch, canWrite }: { wf: Workflow; de
       {!!runNameMissing.length && <Alert kind="warn">run-name does not include {runNameMissing.join(", ")}: past runs won't show these parameters.</Alert>}
       {unknown && (
         <Alert kind="warn">
-          Unknown whether the run was created ({errorText(run.error)}). Check the <a href={`${wf.html_url}`} target="_blank" rel="noreferrer">workflow's runs on GitHub</a> before retrying.
+          Unknown whether the run was created (<ErrorText error={run.error} />). Check the <a href={`${wf.html_url}`} target="_blank" rel="noreferrer">workflow's runs on GitHub</a> before retrying.
         </Alert>
       )}
-      {run.isError && !unknown && <Alert>{errorText(run.error)}</Alert>}
+      {run.isError && !unknown && <Alert><ErrorText error={run.error} /></Alert>}
       {run.isSuccess && !run.data.workflow_run_id && <Alert kind="warn">Dispatched, but GitHub returned no run id. <a href={wf.html_url} target="_blank" rel="noreferrer">Open runs ↗</a></Alert>}
       <div className="flex items-center gap-3">
         <Button variant="primary" type="submit" disabled={!canWrite || !parsed || !("inputs" in parsed) || run.isPending || !!missing.length}>

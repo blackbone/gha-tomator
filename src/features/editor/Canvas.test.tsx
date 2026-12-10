@@ -1,0 +1,119 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render } from "@testing-library/react";
+import type { Connection, Edge, Node } from "@xyflow/react";
+import type { CiTree } from "@shared/schemas";
+import { Canvas } from "./Canvas";
+import { createEditorStore, type EditorStore } from "./store";
+
+type FlowProps = {
+  nodes: Node[];
+  edges: Edge[];
+  nodesDraggable: boolean;
+  nodesConnectable: boolean;
+  deleteKeyCode: string[] | null;
+  onConnect: (c: Connection) => void;
+  onBeforeDelete: (p: { nodes: Node[]; edges: Edge[] }) => Promise<boolean>;
+  onNodeDragStop: (e: unknown, node: Node, nodes: Node[]) => void;
+  onNodeClick: (e: unknown, node: Node) => void;
+  onPaneClick: () => void;
+};
+// Capture what Canvas hands to React Flow; rendering it needs layout APIs happy-dom lacks.
+const flow = vi.hoisted(() => ({ props: null as unknown as FlowProps }));
+vi.mock("@xyflow/react", async (orig) => ({
+  ...(await orig<object>()),
+  ReactFlow: (p: FlowProps) => {
+    flow.props = p;
+    return null;
+  },
+  Background: () => null,
+  MiniMap: () => null,
+  Controls: () => null,
+}));
+
+const BUILD = "on: workflow_call\njobs:\n  lint:\n    runs-on: ubuntu-latest\n  test:\n    needs: lint\n    runs-on: ubuntu-latest\n";
+const B = "ci:.github/workflows/build.yml";
+// main added `CiTree.skipped`; spread so the fixture typechecks both before and after rebasing onto it
+const SKIPPED = { skipped: [] as string[] };
+const tree: CiTree = { ...SKIPPED, baseHead: "a".repeat(40), defaultBranch: "master", layout: null, files: [{ branch: "ci", path: ".github/workflows/build.yml", text: BUILD, oid: "1" }] };
+const node = (id: string) => flow.props.nodes.find((n) => n.id === id)!;
+
+let store: EditorStore;
+const show = (canWrite = true) => {
+  store = createEditorStore({ owner: "acme", repo: "app", canWrite });
+  store.load(tree, { restore: false });
+  render(<Canvas store={store} tree={tree} owner="acme" repo="app" canWrite={canWrite} />);
+};
+
+beforeEach(() => sessionStorage.clear());
+afterEach(cleanup);
+
+describe("Canvas", () => {
+  it("renders the built graph and disables dragging without write access", () => {
+    show(false);
+    expect(flow.props.nodes.map((n) => n.id)).toEqual([B, `${B}#lint`, `${B}#test`]);
+    expect(flow.props.nodesDraggable).toBe(false);
+    // a node's own `draggable: true` would override nodesDraggable
+    expect(flow.props.nodes.some((n) => n.draggable)).toBe(false);
+  });
+
+  it("moves every dragged node once with its final position and rebuilds the graph", () => {
+    show();
+    const lint = { ...node(`${B}#lint`), position: { x: 5, y: 6 } };
+    const group = { ...node(B), position: { x: 300, y: 400 } };
+    act(() => flow.props.onNodeDragStop(null, lint, [lint, group]));
+    expect(store.getState().positions).toEqual({ v: 1, groups: { [B]: { x: 300, y: 400 } }, nodes: { [`${B}#lint`]: { x: 5, y: 6 } } });
+    expect(node(`${B}#lint`).position).toEqual({ x: 5, y: 6 });
+    expect(node(B).position).toEqual({ x: 300, y: 400 });
+  });
+
+  it("enables connect and delete keys only with write access", () => {
+    show(false);
+    expect(flow.props.deleteKeyCode).toBeNull();
+    expect(flow.props.nodesConnectable).toBe(false);
+    cleanup();
+    show();
+    expect(flow.props.deleteKeyCode).toEqual(["Delete", "Backspace"]);
+    expect(flow.props.nodesConnectable).toBe(true);
+  });
+
+  it("connects through the store and highlights a rejected cycle", () => {
+    show();
+    act(() => flow.props.onConnect({ source: `${B}#test`, target: `${B}#lint`, sourceHandle: null, targetHandle: null }));
+    expect(store.getState().error).toBe("Edge test → lint rejected: cycle lint → test → lint");
+    expect(node(`${B}#lint`).data.highlight).toBe(true);
+    expect(store.getState().texts[B]).toBe(BUILD);
+  });
+
+  it("routes deletions to the store and never deletes locally", async () => {
+    show();
+    const edge = flow.props.edges.find((e) => e.type === "needs")!;
+    expect(edge).toMatchObject({ source: `${B}#lint`, target: `${B}#test`, deletable: true });
+    let r!: boolean;
+    await act(async () => void (r = await flow.props.onBeforeDelete({ nodes: [], edges: [edge] })));
+    expect(r).toBe(false);
+    expect(store.getState().texts[B]).not.toContain("needs:");
+    expect(flow.props.edges).toEqual([]);
+
+    vi.stubGlobal("confirm", () => true);
+    // a deleted node arrives with its connected edges: only the job is deleted
+    await act(async () => void (r = await flow.props.onBeforeDelete({ nodes: [node(`${B}#lint`)], edges: [edge] })));
+    vi.unstubAllGlobals();
+    expect(r).toBe(false);
+    expect(store.getState().texts[B]).not.toContain("lint:");
+  });
+
+  it("maps clicks to the store selection and keeps it across rebuilds", () => {
+    show();
+    act(() => flow.props.onNodeClick(null, node(`${B}#test`)));
+    expect(store.getState().selection).toEqual({ fileKey: B, nodeId: `${B}#test` });
+    act(() => flow.props.onNodeClick(null, node(B)));
+    expect(store.getState().selection).toEqual({ fileKey: B });
+    act(() => flow.props.onNodeClick(null, node(`${B}#lint`)));
+    act(() => void store.move(`${B}#test`, 1, 2)); // rebuild
+    expect(node(`${B}#lint`).selected).toBe(true);
+    expect(node(`${B}#test`).selected).toBeFalsy();
+    act(() => flow.props.onPaneClick());
+    expect(store.getState().selection).toEqual({});
+  });
+});

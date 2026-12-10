@@ -1,10 +1,110 @@
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
+import { structuredPatch } from "diff";
+import type { CiFile, CiTree } from "@shared/schemas";
+import { api } from "@/api/client";
+import { ErrorText } from "@/components/ErrorText";
 import { Page } from "@/components/Layout";
-import { Empty, Section } from "@/components/ui";
+import { Alert, Button, Empty } from "@/components/ui";
+import { useRepo, useRepoParams } from "@/features/repo";
+import { cn } from "@/lib/utils";
+import { Canvas } from "./Canvas";
+import { FileList } from "./FileList";
+import { CI, fileKey } from "./model";
+import { createEditorStore, useEditor, type ChangedFile, type EditorStore } from "./store";
+import { ErrorBanner, Toolbar } from "./Toolbar";
 
-export function Editor() {
+type PublishFn = (files: ChangedFile[]) => void;
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/** CI editor route: loads the `ci` tree once per visit and hands it to the workspace. */
+export function Editor({ onPublish }: { onPublish?: PublishFn }) {
+  const { owner, repo, base } = useRepoParams();
+  const repoQ = useRepo();
+  // A snapshot per visit: no refetch while open (it would reload the store), no cache across visits (stale baseHead).
+  const tree = useQuery({ queryKey: ["ci-tree", owner, repo], queryFn: () => api<CiTree>(`${base}/ci-tree`), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
+  const canWrite = !!repoQ.data?.permissions?.push;
+
+  // a failed background refetch keeps the cached repo: only block when there is no repo data at all
+  if (tree.isError || (repoQ.isError && !repoQ.data)) return <Page><Alert><ErrorText error={tree.error ?? repoQ.error} /></Alert></Page>;
+  if (tree.isPending || repoQ.isPending) return <Page><Empty>Loading workflows…</Empty></Page>;
+  if (tree.data.baseHead === null)
+    return (
+      <Page>
+        <Alert kind="info">
+          This repository has no <span className="mono">{CI}</span> branch. The editor works on reusable workflows kept in an orphan <span className="mono">{CI}</span> branch
+          under <span className="mono">.github/workflows/</span>, called from thin entry points in <span className="mono">{tree.data.defaultBranch}</span> as{" "}
+          <span className="mono">{`${owner}/${repo}/.github/workflows/<file>@${CI}`}</span>. Create the <span className="mono">{CI}</span> branch to start editing.
+        </Alert>
+      </Page>
+    );
   return (
-    <Page wide>
-      <Section title="CI editor"><Empty>Coming next: graph of ci workflows, needs via arrows, diff and publish.</Empty></Section>
-    </Page>
+    <ReactFlowProvider>
+      <Workspace key={`${owner}/${repo}/${canWrite}`} tree={tree.data} owner={owner} repo={repo} canWrite={canWrite} onPublish={onPublish} />
+    </ReactFlowProvider>
+  );
+}
+
+function Workspace({ tree, owner, repo, canWrite, onPublish }: { tree: CiTree; owner: string; repo: string; canWrite: boolean; onPublish?: PublishFn }) {
+  const [store] = useState(() => {
+    const s = createEditorStore({ owner, repo, canWrite });
+    s.load(tree, { restore: true });
+    return s;
+  });
+  const { fitView } = useReactFlow();
+  useEditor(store, (s) => s.texts); // re-render on edits: the changed-file list below derives from texts
+  const changed = store.changedFiles();
+  const changedKeys = useMemo(() => new Set(changed.map((f) => fileKey({ branch: CI, path: f.path }))), [changed]);
+
+  return (
+    <main className="flex-1 flex flex-col min-h-0">
+      {!canWrite && (
+        <div className="px-4 pt-3">
+          <Alert kind="warn">Write access required: you can view the graph, but editing needs push permission on {owner}/{repo}.</Alert>
+        </div>
+      )}
+      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={onPublish} />
+      <div className="flex-1 min-h-[480px] grid grid-cols-1 md:grid-cols-[220px_1fr] xl:grid-cols-[220px_1fr_280px]">
+        <aside className="hidden md:block border-r border-border-soft bg-bg-inset overflow-y-auto">
+          <FileList
+            files={tree.files}
+            changed={changedKeys}
+            onGo={(fk) => {
+              store.select({ fileKey: fk });
+              void fitView({ nodes: [{ id: fk }], padding: 0.2 });
+            }}
+          />
+        </aside>
+        <div className="relative">
+          <div className="absolute inset-0">
+            <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canWrite} />
+          </div>
+          <ErrorBanner store={store} />
+        </div>
+        <aside aria-label="Properties" className="hidden xl:block border-l border-border-soft bg-bg-inset p-4 text-[13px] text-fg-muted">
+          Select a job to see its properties.
+        </aside>
+      </div>
+    </main>
+  );
+}
+
+function TopBar({ store, files, canWrite, baseHead, changed, onPublish }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish?: PublishFn }) {
+  const hunks = useMemo(() => changed.reduce((n, f) => n + structuredPatch(f.path, f.path, f.before, f.after, "", "", { context: 0 }).hunks.length, 0), [changed]);
+  const tab = (active: boolean) => cn("px-2.5 py-1 rounded text-[12px]", active ? "bg-muted text-fg" : "text-fg-muted disabled:opacity-50");
+  return (
+    <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-border-soft">
+      <span className="text-[12px] text-fg-muted">Branch</span>
+      <span className="mono text-[12px] border border-border rounded-md px-2 py-0.5" title={baseHead}>{CI} @ {baseHead.slice(0, 7)}</span>
+      <div role="tablist" aria-label="View" className="flex gap-0.5 border border-border rounded-md p-0.5">
+        <button role="tab" aria-selected className={tab(true)}>Graph</button>
+        <button role="tab" aria-selected={false} disabled className={tab(false)} title="Coming next">YAML</button>
+      </div>
+      {canWrite && <Toolbar store={store} files={files} />}
+      <div className="flex-1" />
+      <span className="text-[12px] text-fg-muted">{changed.length ? `${plural(hunks, "change")} in ${plural(changed.length, "file")}` : "No changes"}</span>
+      <Button variant="primary" size="sm" disabled={!changed.length} onClick={() => onPublish?.(changed)}>Publish…</Button>
+    </div>
   );
 }

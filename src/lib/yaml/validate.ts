@@ -32,6 +32,17 @@ export function cycleIfConnect(jobs: Pick<JobInfo, "id" | "needs">[], source: st
   return findCycle(jobs.map((j) => (j.id === target ? { ...j, needs: [...j.needs, source] } : j)));
 }
 
+/**
+ * Banner text for a connect rejected by `cycleIfConnect`: the cycle in arrow direction (dependency → dependent),
+ * starting at the edge's target, e.g. "Edge package → prepare rejected: cycle prepare → compile → package → prepare".
+ */
+export function cycleMessage(source: string, target: string, cycle: string[]) {
+  const ring = cycle.slice(0, -1).reverse(); // findCycle walks needs (dependent → dependency)
+  const i = Math.max(0, ring.indexOf(target));
+  const path = [...ring.slice(i), ...ring.slice(0, i), ring[i]];
+  return `Edge ${source} → ${target} rejected: cycle ${path.join(" → ")}`;
+}
+
 export type Issue = { path: string; job?: string; message: string; line?: number };
 
 /** Unknown `needs` references and cycles: what the Actions schema cannot see. */

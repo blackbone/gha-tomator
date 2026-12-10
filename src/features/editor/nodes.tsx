@@ -1,4 +1,5 @@
-import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
+import { useState } from "react";
+import { BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, Position, useReactFlow, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import { cn } from "@/lib/utils";
 import type { GroupNodeData, JobNodeData } from "./model";
 
@@ -50,3 +51,35 @@ export function GroupNode({ data }: NodeProps<Node<GroupNodeData>>) {
 }
 
 export const nodeTypes = { job: JobNode, group: GroupNode };
+
+/** Editable `needs` arrow: × at the midpoint on hover/selection deletes it through the canvas' `onBeforeDelete`. */
+export function NeedsEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, selected, deletable }: EdgeProps) {
+  const [path, x, y] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const [hover, setHover] = useState(false);
+  const { deleteElements } = useReactFlow();
+  return (
+    <>
+      <g onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+        <BaseEdge path={path} markerEnd={markerEnd} interactionWidth={16} />
+      </g>
+      {deletable !== false && (
+        <EdgeLabelRenderer>
+          <button
+            type="button"
+            aria-label="Remove needs"
+            title="Remove needs"
+            className={cn("nodrag nopan absolute pointer-events-auto w-4 h-4 leading-none rounded-full border border-border bg-panel text-[11px] text-fg-muted hover:text-bad hover:border-bad", !selected && !hover && "opacity-0 focus:opacity-100")}
+            style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
+            onMouseEnter={() => setHover(true)}
+            onMouseLeave={() => setHover(false)}
+            onClick={() => void deleteElements({ edges: [{ id }] })}
+          >
+            ×
+          </button>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+}
+
+export const edgeTypes = { needs: NeedsEdge };
