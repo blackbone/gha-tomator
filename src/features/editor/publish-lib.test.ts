@@ -43,6 +43,9 @@ describe("defaultMessage", () => {
     const after = WF.replace(/  package:[\s\S]*$/, "");
     expect(defaultMessage([{ path: P, before: WF, after }])).toBe("ci(build): remove job package");
   });
+  it("falls back to update when either side fails to parse", () => {
+    expect(defaultMessage([{ path: P, before: WF + "  bad: [\n", after: WF }])).toBe("ci(build): update build.yml");
+  });
   it("add job and needs together, several files, fallback", () => {
     const after = needs + "  sign:\n    runs-on: ubuntu-latest\n";
     expect(defaultMessage([{ path: P, before: WF, after }])).toBe("ci(build): add job sign; package needs prepare");

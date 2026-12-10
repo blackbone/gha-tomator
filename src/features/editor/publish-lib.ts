@@ -13,9 +13,11 @@ export const publishBody = (changed: Changed[], baseHead: string, mode: PublishB
   message,
 });
 
-const jobs = (text: string | null) => {
-  const p = text ? parseWorkflow(text) : null;
-  return new Map(p?.ok ? p.jobs.map((j) => [j.id, j.needs]) : []);
+/** Job id → needs; empty for a new file, null when the YAML doesn't parse. */
+const jobs = (text: string) => {
+  if (!text) return new Map<string, string[]>();
+  const p = parseWorkflow(text);
+  return p.ok ? new Map(p.jobs.map((j) => [j.id, j.needs])) : null;
 };
 const minus = (a: string[], b: string[]) => a.filter((x) => !b.includes(x));
 
@@ -23,6 +25,7 @@ const minus = (a: string[], b: string[]) => a.filter((x) => !b.includes(x));
 function summary(f: Changed): string {
   if (f.after === null) return `delete ${fileName(f.path)}`;
   const a = jobs(f.before), b = jobs(f.after);
+  if (!a || !b) return `update ${fileName(f.path)}`;
   const added = minus([...b.keys()], [...a.keys()]), removed = minus([...a.keys()], [...b.keys()]);
   const parts = [added.length ? `add job ${added.join(", ")}` : "", removed.length ? `remove job ${removed.join(", ")}` : ""];
   for (const [id, needs] of b) {
