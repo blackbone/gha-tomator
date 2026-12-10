@@ -1,6 +1,6 @@
 import { applyPatch, structuredPatch } from "diff";
 import type { PublishBody } from "@shared/schemas";
-import { parseWorkflow } from "@/lib/yaml/workflow";
+import { parseWorkflow } from "@shared/yaml/workflow";
 import { fileName, LAYOUT_PATH } from "./model";
 
 /** A ci file as loaded (`before`, null when new) and as edited (`after`, null when deleted). */

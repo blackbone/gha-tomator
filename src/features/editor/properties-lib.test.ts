@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseWorkflow, type JobInfo } from "@/lib/yaml/workflow";
+import { parseWorkflow, type JobInfo } from "@shared/yaml/workflow";
 import { blockReason, commitDraft, FIELDS, readonlyFacts, splitFileKey } from "./properties-lib";
 
 const WF = `on: push

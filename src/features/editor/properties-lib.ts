@@ -1,5 +1,5 @@
 import { plural } from "@/lib/utils";
-import type { EditField, JobInfo } from "@/lib/yaml/workflow";
+import type { EditField, JobInfo } from "@shared/yaml/workflow";
 
 export const FIELDS: { field: EditField; value: (j: JobInfo) => string | undefined }[] = [
   { field: "name", value: (j) => j.name },

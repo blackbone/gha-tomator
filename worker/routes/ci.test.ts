@@ -5,6 +5,7 @@ import { onGhError } from "../gh";
 import { ci } from "./ci";
 
 const HEAD = "a".repeat(40);
+const WF = "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo\n";
 const app = new Hono<HonoEnv>()
   .use((c, next) => (c.set("session", { tok: "t", exp: 0, uid: 1, login: "octo" }), next()))
   .route("/r/:o/:r", ci)
@@ -22,7 +23,7 @@ function stub(handler: (call: Call) => [number, unknown]) {
   });
   return calls;
 }
-const publish = (mode: "commit" | "pr", files = [{ path: ".github/workflows/a.yml", content: "jobs:\n  a: {}\n" }]) =>
+const publish = (mode: "commit" | "pr", files = [{ path: ".github/workflows/a.yml", content: WF }]) =>
   app.request("/r/o/r/publish", { method: "POST", body: JSON.stringify({ files, baseHead: HEAD, mode, message: "Edit\n\nbody" }) }, {});
 const gqlErr = (type: string | undefined, message: string): [number, unknown] => [200, { errors: [{ type, message }] }];
 const commitOk: [number, unknown] = [200, { data: { createCommitOnBranch: { commit: { oid: "c", url: "u" } } } }];
@@ -33,7 +34,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("POST /publish", () => {
   it("rejects duplicate paths before calling GitHub", async () => {
     const calls = stub(() => commitOk);
-    const f = { path: ".github/workflows/a.yml", content: "jobs:\n  a: {}\n" };
+    const f = { path: ".github/workflows/a.yml", content: WF };
     expect((await publish("commit", [f, f])).status).toBe(400);
     expect(calls).toHaveLength(0);
   });

@@ -1,6 +1,6 @@
-import { parseDocument } from "yaml";
 import type { GhError } from "./gh";
 import type { CiTree } from "../shared/schemas";
+import { validateWorkflowFull } from "../shared/yaml/validate";
 
 export const CI = "ci";
 const PATH_OK = /^\.github\/workflows\/[\w.-]+\.ya?ml$|^\.github\/ci-graph\.json$/;
@@ -16,8 +16,8 @@ export function validatePaths(paths: string[]): string | null {
   return null;
 }
 
-/** Minimal server re-validation: JSON parses, or YAML parses and `needs` refs exist and are acyclic. */
-export function serverValidate(path: string, text: string): string | null {
+/** Server re-validation before a write (spec §7.1): JSON parses; workflows pass the Actions schema, `needs` refs exist and are acyclic. */
+export async function serverValidate(path: string, text: string): Promise<string | null> {
   if (path.endsWith(".json")) {
     try {
       JSON.parse(text);
@@ -26,28 +26,8 @@ export function serverValidate(path: string, text: string): string | null {
       return `${path}: invalid JSON`;
     }
   }
-  const doc = parseDocument(text);
-  if (doc.errors.length) return `${path}: ${doc.errors[0]!.message.split("\n")[0]}`;
-  let jobs: any;
-  try {
-    jobs = (doc.toJSON() as any)?.jobs;
-  } catch (e) {
-    return `${path}: ${(e as Error).message}`; // e.g. "Excessive alias count" (alias-bomb guard in yaml)
-  }
-  if (!jobs || typeof jobs !== "object" || Array.isArray(jobs)) return `${path}: no jobs`;
-  const deps = new Map<string, string[]>(Object.entries<any>(jobs).map(([id, j]) => [id, j?.needs == null ? [] : ([] as string[]).concat(j.needs).map(String)]));
-  for (const [id, ns] of deps) for (const n of ns) if (!deps.has(n)) return `${path}: job ${id} needs unknown ${n}`;
-  const seen = new Map<string, number>();
-  const dfs = (id: string): boolean => {
-    if (seen.get(id) === 2) return false;
-    if (seen.get(id) === 1) return true;
-    seen.set(id, 1);
-    if ((deps.get(id) ?? []).some(dfs)) return true;
-    seen.set(id, 2);
-    return false;
-  };
-  for (const id of deps.keys()) if (dfs(id)) return `${path}: needs cycle at ${id}`;
-  return null;
+  const i = (await validateWorkflowFull(path, text))[0];
+  return i ? `${path}${i.line ? `:${i.line}` : ""}: ${i.message}` : null;
 }
 
 /** `ci-edit/<login>-<YYYYMMDDTHHMMSS>` (UTC). */
