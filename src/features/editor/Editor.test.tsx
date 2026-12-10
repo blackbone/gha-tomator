@@ -1,0 +1,95 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { CiTree } from "@shared/schemas";
+import { Editor } from "./Editor";
+import { FileList } from "./FileList";
+
+const m = vi.hoisted(() => ({ api: vi.fn(), repo: {} as Record<string, unknown> }));
+vi.mock("@/api/client", async (orig) => ({ ...(await orig<object>()), api: m.api }));
+vi.mock("@/features/repo", () => ({ useRepoParams: () => ({ owner: "acme", repo: "app", base: "/api/r/acme/app" }), useRepo: () => m.repo }));
+vi.mock("@/components/Layout", () => ({ Page: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
+// React Flow needs layout APIs happy-dom lacks; the graph itself is covered by model.test.ts.
+vi.mock("./Canvas", () => ({ Canvas: () => null }));
+
+const BUILD = "on: workflow_call\njobs:\n  lint:\n    runs-on: ubuntu-latest\n";
+const files = [
+  { branch: "master", path: ".github/workflows/main.yml", text: "on: push\njobs: {}\n", oid: "3" },
+  { branch: "ci", path: ".github/workflows/deploy.yml", text: BUILD, oid: "2" },
+  { branch: "ci", path: ".github/workflows/build.yml", text: BUILD, oid: "1" },
+  { branch: "release", path: ".github/workflows/main.yml", text: "on: push\njobs: {}\n", oid: "4" },
+];
+const HEAD = "c1a07e4".padEnd(40, "0");
+const tree = (baseHead: string | null = HEAD): CiTree => ({ baseHead, defaultBranch: "master", layout: null, files });
+const writable = { isPending: false, isError: false, data: { permissions: { push: true } } };
+
+function show(onPublish?: (f: unknown) => void) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={qc}><Editor onPublish={onPublish} /></QueryClientProvider>);
+}
+
+beforeEach(() => {
+  sessionStorage.clear();
+  m.repo = writable;
+  m.api.mockResolvedValue(tree());
+});
+afterEach(cleanup);
+
+describe("Editor", () => {
+  it("shows loading until the tree arrives", () => {
+    m.api.mockReturnValue(new Promise(() => {}));
+    show();
+    expect(screen.getByText("Loading workflows…")).toBeTruthy();
+  });
+
+  it("explains a missing ci branch", async () => {
+    m.api.mockResolvedValue(tree(null));
+    show();
+    expect(await screen.findByText(/has no/)).toBeTruthy();
+    expect(screen.queryByText("Publish…")).toBeNull();
+  });
+
+  it("shows the repo request error instead of the permission banner", async () => {
+    m.repo = { isPending: false, isError: true, error: new Error("boom") };
+    show();
+    expect(await screen.findByText("boom")).toBeTruthy();
+    expect(screen.queryByText(/Write access required/)).toBeNull();
+  });
+
+  it("shows the write access banner without push permission", async () => {
+    m.repo = { isPending: false, isError: false, data: { permissions: { push: false } } };
+    show();
+    expect(await screen.findByText(/Write access required/)).toBeTruthy();
+  });
+
+  it("disables Publish when clean and shows the ci HEAD", async () => {
+    show();
+    expect(await screen.findByText("ci @ c1a07e4")).toBeTruthy();
+    expect(screen.getByText("No changes")).toBeTruthy();
+    expect((screen.getByText("Publish…") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/Write access required/)).toBeNull();
+  });
+
+  it("counts restored edits, marks the file and publishes the changed files", async () => {
+    const after = BUILD.replace("ubuntu-latest", "macos-latest");
+    sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: HEAD, texts: { "ci:.github/workflows/build.yml": after } }));
+    const onPublish = vi.fn();
+    show(onPublish);
+    expect(await screen.findByText("1 change in 1 file")).toBeTruthy();
+    expect(screen.getByText("build.yml").parentElement!.textContent).toContain("modified");
+    fireEvent.click(screen.getByText("Publish…"));
+    expect(onPublish).toHaveBeenCalledWith([{ path: ".github/workflows/build.yml", before: BUILD, after }]);
+  });
+});
+
+describe("FileList", () => {
+  it("lists ci files first, then read-only entry points, and goes to a file on click", () => {
+    const onGo = vi.fn();
+    render(<FileList files={files} changed={new Set(["ci:.github/workflows/deploy.yml"])} onGo={onGo} />);
+    const items = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(items).toEqual(["build.yml", "deploy.yml●modified", "master: main.yml", "release: main.yml"]);
+    fireEvent.click(screen.getByText("release: main.yml"));
+    expect(onGo).toHaveBeenCalledWith("release:.github/workflows/main.yml");
+  });
+});

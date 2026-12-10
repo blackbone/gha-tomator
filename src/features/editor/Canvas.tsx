@@ -1,20 +1,18 @@
 import { useMemo, useState } from "react";
-import { Background, Controls, MiniMap, ReactFlow, type Node } from "@xyflow/react";
+import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
+import type { CiTree } from "@shared/schemas";
 import "@xyflow/react/dist/style.css";
 import "./flow.css";
 import { buildGraph, fileKey, splitNode } from "./model";
 import { nodeTypes } from "./nodes";
 import { useEditor, type EditorStore } from "./store";
 
-const NO_GRAPH = { nodes: [] as Node[], edges: [] };
-
-export function Canvas({ store, owner, repo, canWrite }: { store: EditorStore; owner: string; repo: string; canWrite: boolean }) {
-  const tree = useEditor(store, (s) => s.tree);
+export function Canvas({ store, tree, owner, repo, canWrite }: { store: EditorStore; tree: CiTree; owner: string; repo: string; canWrite: boolean }) {
   const texts = useEditor(store, (s) => s.texts);
   const positions = useEditor(store, (s) => s.positions);
   const highlight = useEditor(store, (s) => s.highlight);
   const graph = useMemo(
-    () => (tree ? buildGraph(tree.files.map((f) => ({ ...f, text: texts[fileKey(f)] ?? f.text })), positions, owner, repo, highlight) : NO_GRAPH),
+    () => buildGraph(tree.files.map((f) => ({ ...f, text: texts[fileKey(f)] ?? f.text })), positions, owner, repo, highlight),
     [tree, texts, positions, highlight, owner, repo],
   );
   // Drag frames stay local; the store only gets the final position, which rebuilds the graph once.

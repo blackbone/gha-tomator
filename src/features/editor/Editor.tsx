@@ -20,11 +20,11 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 export function Editor({ onPublish }: { onPublish?: PublishFn }) {
   const { owner, repo, base } = useRepoParams();
   const repoQ = useRepo();
-  // A snapshot to edit: refetching would reload the store under the user's hands.
-  const tree = useQuery({ queryKey: ["ci-tree", owner, repo], queryFn: () => api<CiTree>(`${base}/ci-tree`), staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false });
+  // A snapshot per visit: no refetch while open (it would reload the store), no cache across visits (stale baseHead).
+  const tree = useQuery({ queryKey: ["ci-tree", owner, repo], queryFn: () => api<CiTree>(`${base}/ci-tree`), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const canWrite = !!repoQ.data?.permissions?.push;
 
-  if (tree.isError) return <Page><Alert>{errorText(tree.error)}</Alert></Page>;
+  if (tree.isError || repoQ.isError) return <Page><Alert>{errorText(tree.error ?? repoQ.error)}</Alert></Page>;
   if (tree.isPending || repoQ.isPending) return <Page><Empty>Loading workflows…</Empty></Page>;
   if (tree.data.baseHead === null)
     return (
@@ -75,7 +75,7 @@ function Workspace({ tree, owner, repo, canWrite, onPublish }: { tree: CiTree; o
         </aside>
         <div className="relative">
           <div className="absolute inset-0">
-            <Canvas store={store} owner={owner} repo={repo} canWrite={canWrite} />
+            <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canWrite} />
           </div>
         </div>
         <aside aria-label="Properties" className="hidden xl:block border-l border-border-soft bg-bg-inset p-4 text-[13px] text-fg-muted">
