@@ -31,6 +31,14 @@ describe("GitHub errors", () => {
     expect(Number(res.headers.get("Retry-After"))).toBeLessThanOrEqual(120);
   });
 
+  it("a reset already in the past → Retry-After: 1", async () => {
+    const reset = Math.floor(Date.now() / 1000) - 10;
+    mockGitHub({ [ME]: () => Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) } }) });
+    const res = await get("/api/me");
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("1");
+  });
+
   it("403 without rate-limit headers stays 403", async () => {
     mockGitHub({ [ME]: () => Response.json({ message: "Resource not accessible by integration" }, { status: 403, headers: { "x-ratelimit-remaining": "4000" } }) });
     const res = await get("/api/me");
