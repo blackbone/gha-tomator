@@ -50,6 +50,24 @@ describe("/auth/callback", () => {
     expect(calls).toHaveLength(0);
   });
 
+  const TOKEN_URL = "POST https://github.com/login/oauth/access_token";
+  const USER_URL = "GET https://api.github.com/user";
+  const okToken = () => Response.json({ access_token: TOKEN });
+  it.each<[string, string, Record<string, () => Response>, string]>([
+    ["GitHub denial", "error=access_denied&state=$S", {}, "/?error=denied&back=%2Fr%2Focto%2Frepo"],
+    ["a missing state (App install)", "code=c0de", {}, "/auth/login"],
+    ["a non-2xx exchange", "code=c0de&state=$S", { [TOKEN_URL]: () => new Response("bad", { status: 500 }) }, "/?error=exchange&back=%2Fr%2Focto%2Frepo"],
+    ["an exchange without access_token", "code=c0de&state=$S", { [TOKEN_URL]: () => Response.json({ error: "bad_verification_code" }) }, "/?error=exchange&back=%2Fr%2Focto%2Frepo"],
+    ["a failing /user", "code=c0de&state=$S", { [TOKEN_URL]: okToken, [USER_URL]: () => new Response(null, { status: 502 }) }, "/?error=user&back=%2Fr%2Focto%2Frepo"],
+  ])("redirects %s without setting a session", async (_, query, routes, location) => {
+    mockGitHub(routes);
+    const { cookie, url } = await login();
+    const res = await call(`/auth/callback?${query.replace("$S", url.searchParams.get("state")!)}`, { headers: { Cookie: cookie } });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(location);
+    expect(setCookie(res, "__Host-s")).toBeUndefined();
+  });
+
   it("exchanges the code and keeps the token only inside the encrypted session cookie", async () => {
     const calls = mockGitHub({
       "POST https://github.com/login/oauth/access_token": () => Response.json({ access_token: TOKEN, expires_in: 28800, refresh_token: "ghr_refresh" }),
@@ -92,6 +110,16 @@ describe("/auth/logout", () => {
     const res = await call("/auth/logout", { method: "POST", headers: Cookie ? { ...CSRF, Cookie } : CSRF });
     expect(res.status).toBe(204);
     expect(calls).toHaveLength(0);
+  });
+
+  it.each<[string, () => Response]>([
+    ["throws", () => { throw new Error("network down"); }],
+    ["returns 500", () => new Response(null, { status: 500 })],
+  ])("still signs out when the revoke call %s", async (_, revoke) => {
+    mockGitHub({ "DELETE https://api.github.com/applications/test-client-id/token": revoke });
+    const res = await call("/auth/logout", { method: "POST", headers: { ...CSRF, Cookie: await sessionCookie() } });
+    expect(res.status).toBe(204);
+    expect(setCookie(res, "__Host-s")).toMatch(/Max-Age=0/);
   });
 
   it("clears the cookie and revokes the token", async () => {
