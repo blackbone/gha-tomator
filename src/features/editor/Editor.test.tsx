@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CiTree } from "@shared/schemas";
 import { Editor } from "./Editor";
@@ -127,6 +127,56 @@ describe("Editor", () => {
     const [[sent]] = onPublish.mock.calls as [[{ path: string; after: string }[]]];
     expect(sent.map((f) => f.path)).toEqual([".github/ci-graph.json"]);
     expect(JSON.parse(sent[0]!.after).nodes["ci:.github/workflows/build.yml#lint"]).toEqual({ x: 500, y: 600 });
+  });
+});
+
+describe("Editor properties column", () => {
+  const LINT = "ci:.github/workflows/build.yml#lint";
+  const column = async () => within(await screen.findByRole("complementary", { name: "Properties" }));
+  const selectLint = () => act(() => m.store!.select({ fileKey: "ci:.github/workflows/build.yml", nodeId: LINT }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("prompts for a selection, then shows and edits the selected job", async () => {
+    show();
+    const col = await column();
+    expect(col.getByText("Select a job to see its properties.")).toBeTruthy();
+    selectLint();
+    expect(col.getByText("lint")).toBeTruthy();
+    const runsOn = col.getByLabelText("runs-on") as HTMLInputElement;
+    expect(runsOn.value).toBe("ubuntu-latest");
+    fireEvent.change(runsOn, { target: { value: "macos-latest" } });
+    fireEvent.blur(runsOn);
+    expect(m.store!.getState().texts["ci:.github/workflows/build.yml"]).toContain("runs-on: macos-latest");
+    expect(screen.getByText("1 change in 1 file")).toBeTruthy();
+  });
+
+  it("deletes the job through the toolbar confirmation", async () => {
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    show();
+    const col = await column();
+    selectLint();
+    fireEvent.click(col.getByText("Delete job"));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Delete job lint?"));
+    expect(m.store!.getState().texts["ci:.github/workflows/build.yml"]).not.toContain("lint:");
+  });
+
+  it("keeps the job when the confirmation is declined", async () => {
+    vi.stubGlobal("confirm", () => false);
+    show();
+    const col = await column();
+    selectLint();
+    fireEvent.click(col.getByText("Delete job"));
+    expect(m.store!.getState().texts["ci:.github/workflows/build.yml"]).toBe(BUILD);
+  });
+
+  it("shows the job read-only without push permission", async () => {
+    m.repo = { isPending: false, isError: false, data: { permissions: { push: false } } };
+    show();
+    const col = await column();
+    selectLint();
+    expect((col.getByLabelText("runs-on") as HTMLInputElement).disabled).toBe(true);
+    expect(col.queryByText("Delete job")).toBeNull();
   });
 });
 
