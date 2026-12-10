@@ -1,0 +1,32 @@
+import type { EditField, JobInfo } from "@/lib/yaml/workflow";
+
+export const FIELDS: { field: EditField; value: (j: JobInfo) => string | undefined }[] = [
+  { field: "name", value: (j) => j.name },
+  { field: "runs-on", value: (j) => j.runsOn },
+  { field: "if", value: (j) => j.if },
+  { field: "timeout-minutes", value: (j) => j.timeout },
+];
+
+/** `branch:path` file key → its parts (git refs cannot contain `:`). */
+export const splitFileKey = (fk: string) => {
+  const i = fk.indexOf(":");
+  return { branch: fk.slice(0, i), path: fk.slice(i + 1) };
+};
+
+/** Why a field (or `needs`) of the job can't be edited from the panel, or undefined when it can. */
+export function blockReason(job: JobInfo, field: EditField | "needs", { readonly, canWrite }: { readonly: boolean; canWrite: boolean }) {
+  if (readonly) return "read-only file: only ci workflows can be edited";
+  if (!canWrite) return "write access required";
+  const locked = job.locked[field] ?? job.locked.job;
+  return locked && `${locked}: edit in the YAML tab`;
+}
+
+/** Read-only facts of the job shown under the editable fields. */
+export function readonlyFacts(job: JobInfo): string[] {
+  return [
+    job.uses && `uses: ${job.uses}`,
+    job.matrix && (job.matrix.kind === "static" ? `matrix: ${job.matrix.size} combinations` : "matrix: dynamic"),
+    job.concurrency && "concurrency: set",
+    `steps: ${job.steps} · env: ${job.env}`,
+  ].filter((x): x is string => !!x);
+}
