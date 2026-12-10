@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { unzipSync, strFromU8 } from "fflate";
 import { parse } from "yaml";
 import type { HonoEnv } from "../env";
-import { gh, ghFetch, GhError, graphql, passthrough } from "../gh";
+import { gh, ghError, ghFetch, GhError, ghParts, graphql, passthrough } from "../gh";
 
 const q = (o: Record<string, string | number | undefined>) => {
   const s = new URLSearchParams();
@@ -25,7 +25,7 @@ export const read = new Hono<HonoEnv>()
   .get("/installations", (c) =>
     passthrough(c, "/user/installations?per_page=100", (j) => ({
       total: j.total_count,
-      installations: j.installations.map((i: any) => ({ id: i.id, account: { login: i.account.login, type: i.account.type, avatar_url: i.account.avatar_url }, repository_selection: i.repository_selection, html_url: i.html_url })),
+      installations: j.installations.map((i: any) => ({ id: i.id, account: { id: i.account.id, login: i.account.login, type: i.account.type, avatar_url: i.account.avatar_url }, repository_selection: i.repository_selection, html_url: i.html_url })),
     })))
   .get("/installations/:id{[0-9]+}/repos", (c) =>
     passthrough(c, `/user/installations/${c.req.param("id")}/repositories?${q({ per_page: c.req.query("per_page") ?? 30, page: c.req.query("page") })}`, (j) => ({
@@ -44,12 +44,14 @@ export const repo = new Hono<HonoEnv>()
   .get("/last-run", (c) => passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/actions/runs?per_page=1`, (j) => (j.workflow_runs[0] ? pickRun(j.workflow_runs[0]) : null)))
   .get("/runs/:id{[0-9]+}", async (c) => {
     const base = `/repos/${c.req.param("o")}/${c.req.param("r")}/actions/runs/${c.req.param("id")}`;
-    const [run, jobs, arts] = await Promise.all([gh<any>(c, base), gh<any>(c, `${base}/jobs?per_page=100&filter=latest`), gh<any>(c, `${base}/artifacts?per_page=100`)]);
+    const parts = await ghParts<[any, { jobs: any[] }, { artifacts: any[] }]>(c, [base, `${base}/jobs?per_page=100&filter=latest`, `${base}/artifacts?per_page=100`]);
+    if (!parts) return c.body(null, 304, { ETag: c.req.header("if-none-match")! });
+    const [run, jobs, arts] = parts.data;
     return c.json({
       run: pickRun(run),
       jobs: jobs.jobs.map((j: any) => ({ id: j.id, name: j.name, status: j.status, conclusion: j.conclusion, started_at: j.started_at, completed_at: j.completed_at, html_url: j.html_url, workflow_sha: j.workflow_sha ?? null, runner_name: j.runner_name, labels: j.labels, steps: (j.steps ?? []).map((s: any) => ({ number: s.number, name: s.name, status: s.status, conclusion: s.conclusion, started_at: s.started_at, completed_at: s.completed_at })) })),
       artifacts: arts.artifacts.map((a: any) => ({ id: a.id, name: a.name, size_in_bytes: a.size_in_bytes, expired: a.expired, expires_at: a.expires_at, created_at: a.created_at })),
-    });
+    }, 200, parts.etag ? { ETag: parts.etag } : {});
   })
   .get("/runs/:id{[0-9]+}/result", async (c) => {
     const { o, r, id } = c.req.param() as { o: string; r: string; id: string };
@@ -58,7 +60,7 @@ export const repo = new Hono<HonoEnv>()
     if (!a) return c.json({ result: null });
     const z = await ghFetch(c, `/repos/${o}/${r}/actions/artifacts/${a.id}/zip`, { redirect: "manual" });
     const loc = z.headers.get("location");
-    if (!loc) throw new GhError(z.status, await z.json().catch(() => null));
+    if (!loc) throw await ghError(z);
     const blob = await fetch(loc); // short-lived signed URL, no auth header
     if (!blob.ok) throw new GhError(502, { message: `artifact download ${blob.status}` });
     const buf = new Uint8Array(await blob.arrayBuffer());
