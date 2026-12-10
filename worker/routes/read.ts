@@ -36,20 +36,8 @@ export const read = new Hono<HonoEnv>()
 export const repo = new Hono<HonoEnv>()
   .get("/", (c) => passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}`, (r) => ({ full_name: r.full_name, default_branch: r.default_branch, permissions: r.permissions, private: r.private, html_url: r.html_url })))
   .get("/branches", (c) => passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/branches?per_page=100`, (j) => j.map((b: any) => ({ name: b.name, sha: b.commit.sha, protected: b.protected }))))
-  .get("/commit/:ref{.+}", (c) =>
-    passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/commits/${encodeURIComponent(c.req.param("ref"))}`, (j) => ({
-      sha: j.sha, message: j.commit.message, author: j.author?.login ?? j.commit.author?.name, date: j.commit.author?.date ?? j.commit.committer?.date, html_url: j.html_url,
-    })))
-  .get("/checks/:sha{[0-9a-fA-F]{7,64}}", async (c) => {
-    const base = `/repos/${c.req.param("o")}/${c.req.param("r")}/commits/${c.req.param("sha")}`;
-    const [cr, st] = await Promise.all([gh<any>(c, `${base}/check-runs?per_page=100&filter=latest`), gh<any>(c, `${base}/status?per_page=100`)]);
-    return c.json({
-      check_runs: cr.check_runs.map((x: any) => ({ id: x.id, name: x.name, status: x.status, conclusion: x.conclusion, started_at: x.started_at, completed_at: x.completed_at, html_url: x.html_url, details_url: x.details_url, app: x.app?.slug, suite_id: x.check_suite?.id })),
-      statuses: st.statuses.map((x: any) => ({ id: x.id, context: x.context, state: x.state, description: x.description, target_url: x.target_url, created_at: x.created_at, updated_at: x.updated_at })),
-    });
-  })
   .get("/runs", (c) =>
-    passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/actions/${c.req.query("workflow") ? `workflows/${encodeURIComponent(c.req.query("workflow")!)}/` : ""}runs?${q({ head_sha: c.req.query("head_sha"), branch: c.req.query("branch"), event: c.req.query("event"), per_page: c.req.query("per_page") ?? 30 })}`, (j) => ({
+    passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/actions/${c.req.query("workflow") ? `workflows/${encodeURIComponent(c.req.query("workflow")!)}/` : ""}runs?${q({ head_sha: c.req.query("head_sha"), branch: c.req.query("branch"), event: c.req.query("event"), status: c.req.query("status"), per_page: c.req.query("per_page") ?? 30 })}`, (j) => ({
       total: j.total_count, runs: j.workflow_runs.map(pickRun),
     })))
   .get("/environments", (c) => passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/environments?per_page=100`, (j) => (j.environments ?? []).map((e: any) => e.name)))

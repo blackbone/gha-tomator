@@ -130,7 +130,7 @@ export function Repos() {
       {q.isPending && <div className="text-fg-muted">Loading installations…</div>}
       {q.isError && <Alert>{errorText(q.error)}</Alert>}
       {insts.map((i) => <Group key={i.id} inst={i} me={me.login} filter={filter.trim()} slug={me.appSlug} />)}
-      <span className="text-xs text-fg-subtle">Only repos where the App is installed and you have access are listed. Read-only repos show checks and runs, without Run or Publish.</span>
+      <span className="text-xs text-fg-subtle">Only repos where the App is installed and you have access are listed. Read-only repos show workflows and runs, without Run or Publish.</span>
     </Page>
   );
 }

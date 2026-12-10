@@ -10,13 +10,14 @@ import { Freshness } from "@/components/Freshness";
 import { useBranches, useRepo, useRepoParams } from "@/features/repo";
 import { RunsTable } from "@/features/runs/RunsTable";
 import { DispatchForm } from "@/features/dispatch/DispatchForm";
-import { CommitChecks } from "@/features/checks/CommitChecks";
 import { every, useNow } from "@/lib/poll";
 import { cn } from "@/lib/utils";
 
 const POLL = 20;
+const EVENTS = ["push", "pull_request", "workflow_dispatch", "schedule", "release"];
+const STATUSES = ["queued", "in_progress", "completed", "success", "failure", "cancelled", "skipped"];
 
-/** One Actions screen: workflows on the left; runs, filters, dispatch form and commit checks on the right. */
+/** One Actions screen: workflows on the left; runs with filters and the dispatch form on the right. */
 export function Actions() {
   const { owner, repo, base } = useRepoParams();
   const repoQ = useRepo();
@@ -31,13 +32,15 @@ export function Actions() {
   const wfId = sp.get("workflow");
   const branch = sp.get("branch") ?? "";
   const sha = sp.get("sha") ?? "";
+  const event = sp.get("event") ?? "";
+  const status = sp.get("status") ?? "";
   const [shaInput, setShaInput] = useState(sha);
   const showForm = sp.get("run") === "1";
 
   const wfs = useQuery({ queryKey: ["workflows", owner, repo], queryFn: () => api<{ default_branch: string; workflows: Workflow[] }>(`${base}/workflows`), staleTime: 60_000 });
   const list = (wfs.data?.workflows ?? []).filter((w) => w.state === "active").sort((a, b) => a.name.localeCompare(b.name));
   const sel = list.find((w) => String(w.id) === wfId);
-  const qs = new URLSearchParams({ per_page: "30", ...(sel && { workflow: String(sel.id) }), ...(branch && { branch }), ...(sha && { head_sha: sha }) });
+  const qs = new URLSearchParams({ per_page: "30", ...(sel && { workflow: String(sel.id) }), ...(branch && { branch }), ...(sha && { head_sha: sha }), ...(event && { event }), ...(status && { status }) });
   const runs = useQuery({ queryKey: ["runs", owner, repo, qs.toString()], queryFn: () => api<{ runs: Run[] }>(`${base}/runs?${qs}`), refetchInterval: every(POLL * 1000) });
   const canWrite = !!repoQ.data?.permissions?.push;
   const defaultBranch = repoQ.data?.default_branch ?? wfs.data?.default_branch ?? "main";
@@ -84,10 +87,18 @@ export function Actions() {
               <option value="">All branches</option>
               {(branches.data ?? []).map((b) => <option key={b.name}>{b.name}</option>)}
             </Select>
+            <Select aria-label="Event" value={event} onChange={(e) => set({ event: e.target.value || null })}>
+              <option value="">All events</option>
+              {EVENTS.map((v) => <option key={v}>{v}</option>)}
+            </Select>
+            <Select aria-label="Status" value={status} onChange={(e) => set({ status: e.target.value || null })}>
+              <option value="">All statuses</option>
+              {STATUSES.map((v) => <option key={v}>{v}</option>)}
+            </Select>
             <form onSubmit={(e) => { e.preventDefault(); set({ sha: shaInput.trim() || null }); }}>
               <Input aria-label="Commit SHA" className="mono w-56" placeholder="Filter by commit SHA" value={shaInput} onChange={(e) => setShaInput(e.target.value)} />
             </form>
-            {(branch || sha) && <Button variant="ghost" size="sm" onClick={() => { setShaInput(""); set({ branch: null, sha: null }); }}>Clear filters</Button>}
+            {(branch || sha || event || status) && <Button variant="ghost" size="sm" onClick={() => { setShaInput(""); set({ branch: null, sha: null, event: null, status: null }); }}>Clear filters</Button>}
             <div className="flex-1" />
             <Freshness q={runs} intervalS={POLL} />
           </div>
@@ -98,7 +109,6 @@ export function Actions() {
             {!!runs.data?.runs.length && <RunsTable runs={runs.data.runs} now={now} branch />}
           </Section>
 
-          {(sha || branch) && <CommitChecks key={sha || branch} refName={sha || branch} now={now} />}
         </div>
       </div>
     </Page>

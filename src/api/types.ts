@@ -6,8 +6,6 @@ export type Repo = { full_name: string; default_branch: string; permissions?: Pe
 export type Branch = { name: string; sha: string; protected: boolean };
 export type Commit = { sha: string; message: string; author: string; date: string; html_url: string };
 export type Status = "queued" | "in_progress" | "completed" | "waiting" | "requested" | "pending";
-export type CheckRun = { id: number; name: string; status: Status; conclusion: string | null; started_at: string | null; completed_at: string | null; html_url: string; details_url: string; app: string; suite_id: number };
-export type CommitStatus = { id: number; context: string; state: "success" | "pending" | "failure" | "error"; description: string | null; target_url: string | null; created_at: string; updated_at: string };
 export type Run = {
   id: number; name: string; display_title: string; run_number: number; run_attempt: number; event: string; status: Status; conclusion: string | null;
   head_branch: string; head_sha: string; path: string; workflow_id: number; check_suite_id: number; created_at: string; run_started_at: string; updated_at: string; html_url: string;
