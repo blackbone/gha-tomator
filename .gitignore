@@ -5,3 +5,5 @@ dist
 !.dev.vars.example
 *.tsbuildinfo
 worker-configuration.d.ts
+test-results
+playwright-report

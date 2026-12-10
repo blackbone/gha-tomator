@@ -1,7 +1,7 @@
 import { applyPatch, structuredPatch } from "diff";
 import type { CiTree, PublishBody, PublishResult } from "@shared/schemas";
 import { ApiError, errorText } from "@/api/client";
-import { parseWorkflow } from "@/lib/yaml/workflow";
+import { parseWorkflow } from "@shared/yaml/workflow";
 import { CI, fileKey, fileName, LAYOUT_PATH } from "./model";
 
 /** A ci file as loaded (`before`, null when new) and as edited (`after`, null when deleted). */

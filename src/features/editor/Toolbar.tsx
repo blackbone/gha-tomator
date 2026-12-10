@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import type { CiFile } from "@shared/schemas";
 import { Button, Input } from "@/components/ui";
-import { JOB_ID } from "@/lib/yaml/workflow";
+import { JOB_ID } from "@shared/yaml/workflow";
 import { CI, fileKey, LAYOUT_PATH, nodeId, NH, NW, splitNode } from "./model";
 import { useEditor, type EditorStore } from "./store";
 

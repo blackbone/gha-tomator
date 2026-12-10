@@ -6,7 +6,7 @@ import { ErrorText } from "@/components/ErrorText";
 import { Alert, Button, Section } from "@/components/ui";
 import { useMe } from "@/features/auth/auth";
 import { cn, short } from "@/lib/utils";
-import { validateWorkflow, validateWorkflowFull, type Issue, type IssueKind } from "@/lib/yaml/validate";
+import { validateWorkflow, validateWorkflowFull, type Issue, type IssueKind } from "@shared/yaml/validate";
 import { Diff } from "./Diff";
 import { CI, fileKey, LAYOUT_PATH } from "./model";
 import { compareUrl, defaultMessage, outcomeOf, publishBody, rebaseAll, type Conflict, type Outcome } from "./publish-lib";

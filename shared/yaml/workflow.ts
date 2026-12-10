@@ -15,9 +15,9 @@ export type JobInfo = {
   timeout?: string;
   matrix: MatrixInfo;
   concurrency: boolean;
-  /** Number of `steps` items and `env` keys (0 when absent or not a list/mapping). */
-  steps: number;
-  env: number;
+  /** Number of `steps` items and `env` keys: 0 when absent or empty, undefined when set but not countable (alias, expression). */
+  steps?: number;
+  env?: number;
   /** Fields whose graph editing is blocked (alias/anchor/merge/flow style), with the reason. */
   locked: Partial<Record<EditField | "needs" | "job", string>>;
 };
@@ -79,7 +79,7 @@ function matrixOf(job: YAMLMap): MatrixInfo {
   return { kind: "static", size: (any ? size : 0) - excN + incN };
 }
 
-const countOf = (n: unknown) => (isSeq(n) || isMap(n) ? n.items.length : 0);
+const countOf = (n: unknown) => (isSeq(n) || isMap(n) ? n.items.length : n == null || (isScalar(n) && n.value == null) ? 0 : undefined);
 
 function lockReason(n: Node | null | undefined, allowSeq = false): string | undefined {
   if (!n) return undefined;

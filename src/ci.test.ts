@@ -4,7 +4,7 @@ import ci from "../.github/workflows/ci.yml?raw";
 import pkg from "../package.json";
 import lock from "../pnpm-lock.yaml?raw";
 
-type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
+type Step = { uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
 const wf = parse(ci) as {
   on: Record<string, unknown>;
   permissions: Record<string, string>;
@@ -42,8 +42,25 @@ describe("CI workflow", () => {
     expect(steps.find((s) => s.uses?.startsWith("actions/setup-node@"))?.with?.["node-version"]).toBe(24);
   });
 
-  it("installs, typechecks, tests and builds in order, without secrets or deploy", () => {
-    expect(steps.slice(1).flatMap((s) => (s.run ? [s.run] : []))).toEqual(["pnpm i --frozen-lockfile", "pnpm typecheck", "pnpm test", "pnpm build"]);
+  it("installs, typechecks, tests, builds and runs Playwright in order, without secrets or deploy", () => {
+    expect(steps.slice(1).flatMap((s) => (s.run ? [s.run] : []))).toEqual([
+      "pnpm i --frozen-lockfile",
+      "pnpm typecheck",
+      "pnpm test",
+      "pnpm build",
+      `echo "version=$(pnpm exec playwright --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"`,
+      "pnpm exec playwright install --with-deps chromium",
+      "pnpm exec playwright install-deps chromium",
+      "pnpm e2e",
+    ]);
     expect(ci).not.toMatch(/secrets\.|deploy/i);
+  });
+
+  it("runs Playwright against the preview URL with cached browsers and keeps the report on failure", () => {
+    const e2e = steps.find((s) => s.run === "pnpm e2e");
+    expect(e2e?.env).toEqual({ BASE_URL: "${{ vars.PREVIEW_URL }}" });
+    const cache = steps.find((s) => s.uses?.startsWith("actions/cache@"));
+    expect(cache?.with).toMatchObject({ path: "~/.cache/ms-playwright", key: "playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}" });
+    expect(steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"))).toMatchObject({ if: "failure()" });
   });
 });

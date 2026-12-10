@@ -111,7 +111,7 @@ export function Repos() {
   const checking = useIsFetching({ queryKey: ["inst-repos"], predicate: (x) => x.state.data === undefined }) > 0 || q.isFetching;
   const insts = useMemo(() => orderInstallations(q.data?.installations ?? [], me.login), [q.data, me.login]);
   // org ids the installations list hid or flagged until the token is SAML-authorized
-  const ssoOrgs = useMemo(() => new Set((q.data as { sso_partial?: string[] } | undefined)?.sso_partial), [q.data]);
+  const ssoOrgs = useMemo(() => new Set(q.data?.sso_partial), [q.data?.sso_partial]);
 
   if (q.isSuccess && !insts.length) return <Navigate to="/install" replace />;
 

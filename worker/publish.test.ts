@@ -23,27 +23,33 @@ describe("PublishBody", () => {
 
 describe("serverValidate", () => {
   const P = ".github/workflows/a.yml";
-  it("accepts a valid DAG", () => {
-    expect(serverValidate(P, "jobs:\n  a: {}\n  b:\n    needs: a\n  c:\n    needs: [a, b]\n")).toBeNull();
+  const job = (id: string, needs?: string) => `  ${id}:\n${needs ? `    needs: ${needs}\n` : ""}    runs-on: x\n    steps:\n      - run: echo\n`;
+  const wf = (...jobs: string[]) => `on: push\njobs:\n${jobs.join("")}`;
+  it("accepts a valid DAG", async () => {
+    expect(await serverValidate(P, wf(job("a"), job("b", "a"), job("c", "[a, b]")))).toBeNull();
   });
-  it("rejects a cycle", () => {
-    expect(serverValidate(P, "jobs:\n  a:\n    needs: b\n  b:\n    needs: a\n")).toMatch(/cycle/);
+  it("rejects a cycle", async () => {
+    expect(await serverValidate(P, wf(job("a", "b"), job("b", "a")))).toBe(`${P}: needs cycle: a → b → a`);
   });
-  it("rejects unknown needs", () => {
-    expect(serverValidate(P, "jobs:\n  a:\n    needs: nope\n")).toMatch(/unknown nope/);
+  it("rejects unknown needs", async () => {
+    expect(await serverValidate(P, wf(job("a", "nope")))).toBe(`${P}: job a: needs unknown job nope`);
   });
-  it("rejects bad YAML and missing jobs", () => {
-    expect(serverValidate(P, "jobs: [\n")).toMatch(/^\.github/);
-    expect(serverValidate(P, "on: push\n")).toMatch(/no jobs/);
-    expect(serverValidate(P, "jobs:\n  - a\n")).toMatch(/no jobs/);
+  it("rejects bad YAML and missing jobs", async () => {
+    expect(await serverValidate(P, "jobs: [\n")).toMatch(/^\.github/);
+    expect(await serverValidate(P, "on: push\n")).toMatch(/jobs/);
+    expect(await serverValidate(P, "on: push\njobs:\n  - a\n")).toMatch(/jobs/);
   });
-  it("rejects alias bombs instead of throwing", () => {
-    const yaml = `x: &a [1, 2]\ny: [${Array(120).fill("*a").join(", ")}]\njobs:\n  a: {}\n`;
-    expect(serverValidate(P, yaml)).toMatch(/alias/i);
+  it("rejects schema errors with the line", async () => {
+    expect(await serverValidate(P, "on: push\njobs:\n  a:\n    runs-on: {x: 1}\n    steps:\n      - run: echo\n")).toMatch(/^\.github\/workflows\/a\.yml:4: /);
+    expect(await serverValidate(P, "jobs:\n  a: {}\n")).toMatch(/^\.github\/workflows\/a\.yml:\d+: /);
   });
-  it("checks JSON for the layout file", () => {
-    expect(serverValidate(".github/ci-graph.json", '{"a":1}')).toBeNull();
-    expect(serverValidate(".github/ci-graph.json", "{bad")).toMatch(/invalid JSON/);
+  it("rejects alias bombs instead of throwing", async () => {
+    const yaml = `x: &a [1, 2]\ny: [${Array(120).fill("*a").join(", ")}]\n${wf(job("a"))}`;
+    expect(await serverValidate(P, yaml)).toMatch(/alias/i);
+  });
+  it("checks JSON for the layout file", async () => {
+    expect(await serverValidate(".github/ci-graph.json", '{"a":1}')).toBeNull();
+    expect(await serverValidate(".github/ci-graph.json", "{bad")).toMatch(/invalid JSON/);
   });
 });
 

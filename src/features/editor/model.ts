@@ -1,7 +1,7 @@
 import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import type { CiFile } from "@shared/schemas";
-import { parseUses, parseWorkflow, type JobInfo } from "@/lib/yaml/workflow";
+import { parseUses, parseWorkflow, type JobInfo } from "@shared/yaml/workflow";
 
 export const CI = "ci";
 export const fileKey = (f: { branch: string; path: string }) => `${f.branch}:${f.path}`;

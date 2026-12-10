@@ -4,8 +4,8 @@
  */
 import { useSyncExternalStore } from "react";
 import type { CiTree } from "@shared/schemas";
-import * as wf from "@/lib/yaml/workflow";
-import { cycleIfConnect, cycleMessage } from "@/lib/yaml/validate";
+import * as wf from "@shared/yaml/workflow";
+import { cycleIfConnect, cycleMessage } from "@shared/yaml/validate";
 import { buildGraph, CI, fileKey, LAYOUT_PATH, layoutOf, nodeId, parseLayout, serializeLayout, splitNode, type Layout } from "./model";
 
 export type EditorState = {
