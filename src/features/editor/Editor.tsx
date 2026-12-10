@@ -24,7 +24,8 @@ export function Editor({ onPublish }: { onPublish?: PublishFn }) {
   const tree = useQuery({ queryKey: ["ci-tree", owner, repo], queryFn: () => api<CiTree>(`${base}/ci-tree`), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const canWrite = !!repoQ.data?.permissions?.push;
 
-  if (tree.isError || repoQ.isError) return <Page><Alert>{errorText(tree.error ?? repoQ.error)}</Alert></Page>;
+  // a failed background refetch keeps the cached repo: only block when there is no repo data at all
+  if (tree.isError || (repoQ.isError && !repoQ.data)) return <Page><Alert>{errorText(tree.error ?? repoQ.error)}</Alert></Page>;
   if (tree.isPending || repoQ.isPending) return <Page><Empty>Loading workflows…</Empty></Page>;
   if (tree.data.baseHead === null)
     return (

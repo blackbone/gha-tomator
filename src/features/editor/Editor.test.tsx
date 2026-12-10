@@ -57,6 +57,13 @@ describe("Editor", () => {
     expect(screen.queryByText(/Write access required/)).toBeNull();
   });
 
+  it("keeps the workspace when a repo refetch fails but cached data exists", async () => {
+    m.repo = { ...writable, isError: true, error: new Error("boom") };
+    show();
+    expect(await screen.findByText("ci @ c1a07e4")).toBeTruthy();
+    expect(screen.queryByText("boom")).toBeNull();
+  });
+
   it("shows the write access banner without push permission", async () => {
     m.repo = { isPending: false, isError: false, data: { permissions: { push: false } } };
     show();
