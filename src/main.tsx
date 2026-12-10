@@ -10,6 +10,7 @@ import { AuthGate } from "@/features/auth/auth";
 import { Layout, Page } from "@/components/Layout";
 import { Alert } from "@/components/ui";
 import { Repos } from "@/features/repos/Repos";
+import { Install } from "@/features/auth/Install";
 import { Actions } from "@/features/actions/Actions";
 import { RunCard } from "@/features/runs/RunCard";
 import { Editor } from "@/features/editor/Editor";
@@ -38,6 +39,7 @@ const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
       { index: true, element: <Repos /> },
+      { path: "install", element: <Install /> },
       { path: ":owner/:repo", element: <Navigate to="actions" replace /> },
       { path: ":owner/:repo/actions", element: <Actions /> },
       { path: ":owner/:repo/checks", element: <Navigate to="../actions" replace relative="path" /> },

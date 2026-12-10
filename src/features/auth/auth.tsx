@@ -4,12 +4,11 @@ import { api, ApiError } from "@/api/client";
 import type { Me } from "@/api/types";
 import { buttonClass } from "@/components/ui";
 import { cn } from "@/lib/utils";
+import { loginHref, signInErrorText } from "./errors";
 
 export function useMe() {
   return useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/api/me"), retry: (n, e) => !(e instanceof ApiError && e.status === 401) && n < 2, staleTime: 10 * 60_000 });
 }
-
-const loginHref = () => `/auth/login?back=${encodeURIComponent(location.pathname + location.search)}`;
 
 export function GithubIcon({ className }: { className?: string }) {
   return (
@@ -20,17 +19,27 @@ export function GithubIcon({ className }: { className?: string }) {
 }
 
 export function SignIn({ expired }: { expired?: boolean }) {
+  const error = expired ? null : signInErrorText(new URLSearchParams(location.search).get("error"));
   return (
     <div className="min-h-screen grid place-items-center p-6">
       <div className="w-full max-w-sm border border-border rounded-xl bg-panel p-8 flex flex-col gap-5 text-center">
-        <div className="text-xl font-semibold">githubkins</div>
-        <p className="text-fg-muted text-[13px]">
-          {expired ? "Your session has expired. Sign in again to continue; unsaved editor changes are kept in this tab." : "Checks, manual builds and the CI graph for your GitHub repositories."}
-        </p>
-        <a href={loginHref()} className={cn(buttonClass({ variant: "primary" }), "h-10 hover:no-underline")}>
-          <GithubIcon className="w-4 h-4" /> Sign in with GitHub
+        {error ? (
+          <div role="alert" className="flex flex-col gap-3">
+            <h1 className="text-xl font-semibold m-0">Sign-in didn't complete</h1>
+            <p className="text-fg-muted text-[13px] m-0">{error}</p>
+          </div>
+        ) : (
+          <>
+            <div className="text-xl font-semibold">githubkins</div>
+            <p className="text-fg-muted text-[13px]">
+              {expired ? "Your session has expired. Sign in again to continue; unsaved editor changes are kept in this tab." : "Checks, manual builds and the CI graph for your GitHub repositories."}
+            </p>
+          </>
+        )}
+        <a href={loginHref(location)} className={cn(buttonClass({ variant: "primary" }), "h-10 hover:no-underline")}>
+          <GithubIcon className="w-4 h-4" /> {error ? "Try again" : "Sign in with GitHub"}
         </a>
-        <p className="text-xs text-fg-subtle">Uses a GitHub App user token. It stays on the server, in an encrypted cookie, for at most 8 h.</p>
+        {error ? <a href="/" className="text-[13px]">Back to start</a> : <p className="text-xs text-fg-subtle">Uses a GitHub App user token. It stays on the server, in an encrypted cookie, for at most 8 h.</p>}
       </div>
     </div>
   );

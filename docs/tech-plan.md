@@ -102,7 +102,7 @@ ETag: the client keeps ETags per query key in memory and sends `If-None-Match`. 
 ### 5.1 Flow
 
 1. `GET /auth/login` → the Worker generates `state` and `code_verifier`, puts them in cookie `__Host-oauth` (AES-GCM, `HttpOnly; Secure; SameSite=Lax; Max-Age=600`), redirects to `github.com/login/oauth/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256`.
-2. `GET /auth/callback?code&state` → check `state` against the cookie, exchange `code` + `code_verifier` + `client_secret` for a token. Delete `__Host-oauth`.
+2. `GET /auth/callback?code&state` → check `state` against the cookie, exchange `code` + `code_verifier` + `client_secret` for a token. Delete `__Host-oauth`. A failure redirects to `/?error=state|denied|exchange|user` (plus `back`), never with GitHub's body; the SPA shows the reason and "Try again". A callback without `state` (App installation) starts a fresh `/auth/login`.
 3. The Worker sets `__Host-s` = AES-GCM(`{tok, exp, uid, login}`) with key `SESSION_KEY`. Attributes: `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=exp-now-60`. The refresh token is discarded.
 4. Redirect to the SPA. The SPA calls `/api/me`.
 5. `POST /auth/logout` → revoke the token (`DELETE /applications/{client_id}/token`, basic auth with client id/secret), clear the cookie.
