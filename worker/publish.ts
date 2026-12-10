@@ -1,0 +1,78 @@
+import { parseDocument } from "yaml";
+import type { GhError } from "./gh";
+
+export const CI = "ci";
+const PATH_OK = /^\.github\/workflows\/[\w.-]+\.ya?ml$|^\.github\/ci-graph\.json$/;
+
+/** Allowlist + no duplicate paths. Returns the first problem or null. */
+export function validatePaths(paths: string[]): string | null {
+  const seen = new Set<string>();
+  for (const p of paths) {
+    if (!PATH_OK.test(p)) return `${p}: only .github/workflows/*.yml and .github/ci-graph.json in ${CI}`;
+    if (seen.has(p)) return `${p}: duplicate path`;
+    seen.add(p);
+  }
+  return null;
+}
+
+/** Minimal server re-validation: JSON parses, or YAML parses and `needs` refs exist and are acyclic. */
+export function serverValidate(path: string, text: string): string | null {
+  if (path.endsWith(".json")) {
+    try {
+      JSON.parse(text);
+      return null;
+    } catch {
+      return `${path}: invalid JSON`;
+    }
+  }
+  const doc = parseDocument(text);
+  if (doc.errors.length) return `${path}: ${doc.errors[0]!.message.split("\n")[0]}`;
+  const jobs = (doc.toJSON() as any)?.jobs;
+  if (!jobs || typeof jobs !== "object") return `${path}: no jobs`;
+  const deps = new Map<string, string[]>(Object.entries<any>(jobs).map(([id, j]) => [id, j?.needs == null ? [] : ([] as string[]).concat(j.needs).map(String)]));
+  for (const [id, ns] of deps) for (const n of ns) if (!deps.has(n)) return `${path}: job ${id} needs unknown ${n}`;
+  const seen = new Map<string, number>();
+  const dfs = (id: string): boolean => {
+    if (seen.get(id) === 2) return false;
+    if (seen.get(id) === 1) return true;
+    seen.set(id, 1);
+    if ((deps.get(id) ?? []).some(dfs)) return true;
+    seen.set(id, 2);
+    return false;
+  };
+  for (const id of deps.keys()) if (dfs(id)) return `${path}: needs cycle at ${id}`;
+  return null;
+}
+
+/** `ci-edit/<login>-<YYYYMMDDTHHMMSS>` (UTC). */
+export const prBranchName = (login: string, date: Date) => `ci-edit/${login}-${date.toISOString().replace(/[-:]/g, "").replace(/\..+/, "")}`;
+
+export type PublishError = "stale" | "protected" | "forbidden" | "other";
+
+/**
+ * Error messages GitHub documents/returns for `createCommitOnBranch` and the REST write endpoints:
+ * https://docs.github.com/en/graphql/reference/mutations#createcommitonbranch ("expectedHeadOid … if it doesn't match, the mutation fails"),
+ * https://docs.github.com/en/rest/git/refs#create-a-reference (422), https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request (403/422),
+ * https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets.
+ */
+const STALE = /expected branch to point to|expectedheadoid|is at .* but expected/i;
+const PROTECTED = /protected branch|protected ref|repository rule violations?|rule violations? found|changes must be made through a pull request|required status check/i;
+const FORBIDDEN = /resource not accessible|without `?workflows`? permission|must have (admin|push|write)|permission to push|write access/i;
+
+export function classifyPublishError(e: GhError): PublishError {
+  const errs = (e.body as { errors?: { type?: string; message?: string }[] } | null)?.errors ?? [];
+  const text = [e.message, ...errs.map((x) => x.message ?? "")].join("\n");
+  const types = errs.map((x) => x.type);
+  if (types.includes("STALE_DATA") || STALE.test(text)) return "stale";
+  if (PROTECTED.test(text)) return "protected";
+  if (e.status === 403 || types.includes("FORBIDDEN") || FORBIDDEN.test(text)) return "forbidden";
+  return "other";
+}
+
+/** UTF-8 safe base64 (btoa alone only takes Latin-1). */
+export const b64 = (s: string) => {
+  const b = new TextEncoder().encode(s);
+  let out = "";
+  for (let i = 0; i < b.length; i += 0x8000) out += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(out);
+};
