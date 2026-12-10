@@ -7,6 +7,8 @@ export const FIELDS: { field: EditField; value: (j: JobInfo) => string | undefin
   { field: "timeout-minutes", value: (j) => j.timeout },
 ];
 
+export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
 /** `branch:path` file key → its parts (git refs cannot contain `:`). */
 export const splitFileKey = (fk: string) => {
   const i = fk.indexOf(":");
@@ -17,6 +19,7 @@ export const splitFileKey = (fk: string) => {
 export function blockReason(job: JobInfo, field: EditField | "needs", { readonly, canWrite }: { readonly: boolean; canWrite: boolean }) {
   if (readonly) return "read-only file: only ci workflows can be edited";
   if (!canWrite) return "write access required";
+  if (job.uses && (field === "runs-on" || field === "timeout-minutes")) return "not allowed with uses";
   const locked = job.locked[field] ?? job.locked.job;
   return locked && `${locked}: edit in the YAML tab`;
 }
@@ -25,7 +28,7 @@ export function blockReason(job: JobInfo, field: EditField | "needs", { readonly
 export function readonlyFacts(job: JobInfo): string[] {
   return [
     job.uses && `uses: ${job.uses}`,
-    job.matrix && (job.matrix.kind === "static" ? `matrix: ${job.matrix.size} combinations` : "matrix: dynamic"),
+    job.matrix && (job.matrix.kind === "static" ? `matrix: ${plural(job.matrix.size, "combination")}` : "matrix: dynamic"),
     job.concurrency && "concurrency: set",
     `steps: ${job.steps} · env: ${job.env}`,
   ].filter((x): x is string => !!x);
