@@ -1,8 +1,8 @@
 import { Hono } from "hono";
-import { parseDocument } from "yaml";
 import type { HonoEnv } from "../env";
 import { gh, GhError, graphql } from "../gh";
 import { writeLimit } from "../guard";
+import { validateWorkflowFull } from "../../src/lib/yaml/validate";
 import { PublishBody, type CiFile, type CiTree, type PublishResult } from "../../shared/schemas";
 
 const CI = "ci";
@@ -13,8 +13,8 @@ type Entry = { name: string; path: string; type: string; object?: { oid: string;
 const files = (branch: string, t: { entries: Entry[] } | null): CiFile[] =>
   (t?.entries ?? []).filter((e) => e.type === "blob" && /\.ya?ml$/.test(e.name) && e.object?.text != null).map((e) => ({ branch, path: e.path, text: e.object!.text!, oid: e.object!.oid }));
 
-/** Minimal server re-validation: YAML parses, `needs` refs exist and are acyclic. */
-function serverValidate(path: string, text: string): string | null {
+/** Server re-validation before a write (spec §7.1): JSON parses; workflows pass the Actions schema with `needs` refs existing and acyclic. */
+export async function serverValidate(path: string, text: string): Promise<string | null> {
   if (path.endsWith(".json")) {
     try {
       JSON.parse(text);
@@ -23,23 +23,8 @@ function serverValidate(path: string, text: string): string | null {
       return `${path}: invalid JSON`;
     }
   }
-  const doc = parseDocument(text);
-  if (doc.errors.length) return `${path}: ${doc.errors[0]!.message.split("\n")[0]}`;
-  const jobs = (doc.toJSON() as any)?.jobs;
-  if (!jobs || typeof jobs !== "object") return `${path}: no jobs`;
-  const deps = new Map<string, string[]>(Object.entries<any>(jobs).map(([id, j]) => [id, j?.needs == null ? [] : ([] as string[]).concat(j.needs).map(String)]));
-  for (const [id, ns] of deps) for (const n of ns) if (!deps.has(n)) return `${path}: job ${id} needs unknown ${n}`;
-  const seen = new Map<string, number>();
-  const dfs = (id: string): boolean => {
-    if (seen.get(id) === 2) return false;
-    if (seen.get(id) === 1) return true;
-    seen.set(id, 1);
-    if ((deps.get(id) ?? []).some(dfs)) return true;
-    seen.set(id, 2);
-    return false;
-  };
-  for (const id of deps.keys()) if (dfs(id)) return `${path}: needs cycle at ${id}`;
-  return null;
+  const i = (await validateWorkflowFull(path, text))[0];
+  return i ? `${path}${i.line ? `:${i.line}` : ""}: ${i.message}` : null;
 }
 
 const b64 = (s: string) => {
@@ -99,11 +84,10 @@ export const ci = new Hono<HonoEnv>()
     const p = PublishBody.safeParse(await c.req.json().catch(() => null));
     if (!p.success) return c.json({ error: "bad request", issues: p.error.issues }, 400);
     const body = p.data;
-    for (const f of body.files) {
-      if (!PATH_OK.test(f.path)) return c.json({ error: "path not allowed", message: `${f.path}: only .github/workflows/*.yml and .github/ci-graph.json in ${CI}` }, 400);
-      const err = f.content === null ? null : serverValidate(f.path, f.content);
-      if (err) return c.json({ error: "invalid", message: err }, 422);
-    }
+    const denied = body.files.find((f) => !PATH_OK.test(f.path));
+    if (denied) return c.json({ error: "path not allowed", message: `${denied.path}: only .github/workflows/*.yml and .github/ci-graph.json in ${CI}` }, 400);
+    const err = (await Promise.all(body.files.map((f) => (f.content === null ? null : serverValidate(f.path, f.content))))).find(Boolean);
+    if (err) return c.json({ error: "invalid", message: err }, 422);
     const login = c.get("session").login;
     try {
       if (body.mode === "commit") {
