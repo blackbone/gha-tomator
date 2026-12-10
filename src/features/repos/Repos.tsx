@@ -107,7 +107,8 @@ export function Repos() {
   const [filter, setFilter] = useState("");
   const q = useInstallations();
   const qc = useQueryClient();
-  const checking = useIsFetching({ queryKey: ["inst-repos"] }) > 0 || q.isFetching;
+  // only lists without data (what resetQueries leaves), not search/"Show all" page loads or focus refetches
+  const checking = useIsFetching({ queryKey: ["inst-repos"], predicate: (x) => x.state.data === undefined }) > 0 || q.isFetching;
   const insts = useMemo(() => orderInstallations(q.data?.installations ?? [], me.login), [q.data, me.login]);
   // org ids the installations list hid or flagged until the token is SAML-authorized
   const ssoOrgs = useMemo(() => new Set((q.data as { sso_partial?: string[] } | undefined)?.sso_partial), [q.data]);
