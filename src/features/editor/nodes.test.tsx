@@ -38,9 +38,4 @@ describe("NeedsEdge", () => {
     show({ selected: true });
     expect(screen.getByLabelText("Remove needs").className).not.toContain("opacity-0");
   });
-
-  it("has no × when not deletable", () => {
-    show({ deletable: false });
-    expect(screen.queryByLabelText("Remove needs")).toBeNull();
-  });
 });

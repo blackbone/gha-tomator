@@ -103,6 +103,20 @@ describe("Canvas", () => {
     expect(store.getState().texts[B]).not.toContain("lint:");
   });
 
+  it("deletes a mixed selection: selected jobs and the needs edges that do not touch them", async () => {
+    show();
+    act(() => void store.setText(B, `${BUILD}  pkg:\n    needs: test\n    runs-on: ubuntu-latest\n`));
+    const edge = (src: string) => flow.props.edges.find((e) => e.source === `${B}#${src}`)!;
+    vi.stubGlobal("confirm", () => true);
+    // job lint + unrelated edge test → pkg; React Flow adds lint → test, which goes with the job
+    await act(async () => void (await flow.props.onBeforeDelete({ nodes: [node(`${B}#lint`)], edges: [edge("test"), edge("lint")] })));
+    vi.unstubAllGlobals();
+    const text = store.getState().texts[B]!;
+    expect(text).not.toContain("lint:");
+    expect(text).not.toContain("needs:");
+    expect(text).toContain("pkg:");
+  });
+
   it("deletes every selected job after one confirmation", async () => {
     show();
     const confirm = vi.fn(() => true);

@@ -30,11 +30,11 @@ export function Canvas({ store, tree, owner, repo, canWrite }: { store: EditorSt
   }
 
   // Every deletion (keys, the edge's ×) goes through the store, which patches the YAML and rebuilds the graph:
-  // React Flow never removes elements locally. Selected jobs win over their connected edges React Flow adds.
+  // React Flow never removes elements locally. Edges of deleted jobs (React Flow adds them) go with the jobs.
   const onBeforeDelete: OnBeforeDelete = async ({ nodes: ns, edges }) => {
-    const jobs = ns.filter((n) => n.type === "job").map((n) => n.id);
-    if (jobs.length) confirmDeleteJobs(store, jobs);
-    else for (const e of edges) if (e.type === "needs") store.disconnect(e.source, e.target);
+    const jobs = new Set(ns.filter((n) => n.type === "job").map((n) => n.id));
+    for (const e of edges) if (e.type === "needs" && !jobs.has(e.source) && !jobs.has(e.target)) store.disconnect(e.source, e.target);
+    if (jobs.size) confirmDeleteJobs(store, [...jobs]);
     return false;
   };
 

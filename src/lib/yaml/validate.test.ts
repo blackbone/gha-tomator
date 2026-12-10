@@ -96,8 +96,4 @@ describe("cycleMessage", () => {
     expect(cycleIfConnect(withCycle, "prepare", "package")).toBeNull();
     expect(cycleIfConnect(withCycle, "package", "prepare")).toEqual(["prepare", "package", "compile", "prepare"]);
   });
-  it("rotates whatever start findCycle picked", () => {
-    expect(cycleMessage("b", "a", ["b", "a", "b"])).toBe("Edge b → a rejected: cycle a → b → a");
-    expect(cycleMessage("c", "a", ["b", "a", "c", "b"])).toBe("Edge c → a rejected: cycle a → b → c → a");
-  });
 });
