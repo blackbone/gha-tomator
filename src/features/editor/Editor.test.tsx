@@ -84,6 +84,19 @@ describe("Editor", () => {
     expect(m.store!.getState().selection).toEqual({ fileKey: "release:.github/workflows/main.yml" });
   });
 
+  it("switches between the Graph and YAML tabs; going to a file in YAML shows that file", async () => {
+    show();
+    const yamlTab = await screen.findByRole("tab", { name: "YAML" });
+    fireEvent.click(yamlTab);
+    expect(yamlTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("ci:.github/workflows/build.yml")).toBeTruthy();
+    fireEvent.click(screen.getByText("release: main.yml"));
+    expect(screen.getByText("release:.github/workflows/main.yml")).toBeTruthy();
+    expect(m.fitView).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("tab", { name: "Graph" }));
+    expect(screen.queryByRole("region", { name: "Issues" })).toBeNull();
+  });
+
   it("keeps the workspace when a repo refetch fails but cached data exists", async () => {
     m.repo = { ...writable, isError: true, error: new Error("boom") };
     show();

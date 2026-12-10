@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CiTree } from "@shared/schemas";
+import { validateWorkflow } from "@shared/yaml/validate";
 import { parseLayout, serializeLayout } from "./model";
 import { createEditorStore, useEditor } from "./store";
 
@@ -163,6 +164,18 @@ describe("editor store", () => {
     s.move(n(B, "lint"), 10, 20);
     s.move(B, 1, 2);
     expect(s.layout()).toEqual({ v: 1, nodes: { [n(B, "lint")]: { x: 10, y: 20 } }, groups: { [B]: { x: 1, y: 2 } } });
+  });
+
+  it("setText: a manual cycle is a validateWorkflow issue (A3), a parse error keeps the text verbatim", () => {
+    const s = make();
+    const cyclic = BUILD.replace("  lint:\n", "  lint:\n    needs: test\n");
+    expect(s.setText(B, cyclic)).toEqual({ ok: true });
+    expect(validateWorkflow("build.yml", s.getState().texts[B]!).map((i) => i.message)).toContain("needs cycle: lint → test → lint");
+    const broken = BUILD.replace("  pkg:\n", "  pkg: [\n");
+    expect(s.setText(B, broken)).toEqual({ ok: true });
+    expect(s.getState().texts[B]).toBe(broken);
+    expect(s.changedFiles()[0]!.after).toBe(broken);
+    expect(validateWorkflow("build.yml", broken)).toHaveLength(1);
   });
 
   it("notifies subscribers on change", () => {

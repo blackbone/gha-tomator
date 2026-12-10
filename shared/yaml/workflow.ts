@@ -7,6 +7,8 @@ import { isAlias, isMap, isScalar, isSeq, parseDocument, stringify, type Documen
 export type MatrixInfo = { kind: "static"; size: number } | { kind: "dynamic" } | null;
 export type JobInfo = {
   id: string;
+  /** 1-based line of the job key. */
+  line: number;
   name?: string;
   runsOn?: string;
   uses?: string;
@@ -98,13 +100,16 @@ export function parseWorkflow(text: string): ParsedWorkflow {
   if (typeof jm === "string") return { ok: false, error: jm };
   const top = doc.contents as YAMLMap;
   const jobs: JobInfo[] = [];
+  let line = 1, at = 0;
   for (const p of jm.items as Pair<Node, Node>[]) {
     const id = keyOf(p);
     if (!id) continue;
+    // keys come in source order: count newlines once up to each key
+    for (const off = p.key.range?.[0] ?? at; at < off; at++) if (text.charCodeAt(at) === 10) line++;
     const v = p.value;
     const locked: JobInfo["locked"] = {};
     if (!isMap(v) || isAlias(v)) {
-      jobs.push({ id, needs: [], matrix: null, concurrency: false, steps: 0, env: 0, locked: { job: "job is not a block mapping" } });
+      jobs.push({ id, line, needs: [], matrix: null, concurrency: false, steps: 0, env: 0, locked: { job: "job is not a block mapping" } });
       continue;
     }
     if (v.flow) locked.job = "flow-style job";
@@ -118,6 +123,7 @@ export function parseWorkflow(text: string): ParsedWorkflow {
     const needsNode = field("needs", true);
     jobs.push({
       id,
+      line,
       name: scalarStr(field("name")),
       runsOn: scalarStr(field("runs-on")) ?? (get(v, "runs-on") ? "(expression)" : undefined),
       uses: scalarStr(get(v, "uses")?.value),
