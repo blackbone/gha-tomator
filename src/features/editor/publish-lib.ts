@@ -1,7 +1,7 @@
 import { applyPatch, structuredPatch } from "diff";
 import type { PublishBody } from "@shared/schemas";
 import { parseWorkflow } from "@/lib/yaml/workflow";
-import { fileName } from "./model";
+import { fileName, LAYOUT_PATH } from "./model";
 
 /** A ci file as loaded (`before`, null when new) and as edited (`after`, null when deleted). */
 export type Changed = { path: string; before: string | null; after: string | null };
@@ -62,6 +62,10 @@ export function rebase(original: string | null, edited: string, fresh: string | 
   const text = applyPatch(fresh, structuredPatch("a", "b", original, edited));
   return text === false ? { ok: false, conflict: "overlap" } : { ok: true, text };
 }
+
+/** `ci-graph.json` is written whole (spec 7.2): the regenerated layout replaces upstream's, new (`before: ""`) or not. */
+export const rebaseFile = (f: Changed & { after: string }, fresh: string | null): Rebased =>
+  f.path === LAYOUT_PATH ? { ok: true, text: f.after } : rebase(f.before, f.after, fresh);
 
 export const compareUrl = (owner: string, repo: string, base: string, head: string) =>
   `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${base}...${head}`;

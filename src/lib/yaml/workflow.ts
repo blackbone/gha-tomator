@@ -15,6 +15,9 @@ export type JobInfo = {
   timeout?: string;
   matrix: MatrixInfo;
   concurrency: boolean;
+  /** Number of `steps` items and `env` keys: 0 when absent or empty, undefined when set but not countable (alias, expression). */
+  steps?: number;
+  env?: number;
   /** Fields whose graph editing is blocked (alias/anchor/merge/flow style), with the reason. */
   locked: Partial<Record<EditField | "needs" | "job", string>>;
 };
@@ -76,6 +79,8 @@ function matrixOf(job: YAMLMap): MatrixInfo {
   return { kind: "static", size: (any ? size : 0) - excN + incN };
 }
 
+const countOf = (n: unknown) => (isSeq(n) || isMap(n) ? n.items.length : n == null || (isScalar(n) && n.value == null) ? 0 : undefined);
+
 function lockReason(n: Node | null | undefined, allowSeq = false): string | undefined {
   if (!n) return undefined;
   if (isAlias(n)) return "defined via alias";
@@ -99,7 +104,7 @@ export function parseWorkflow(text: string): ParsedWorkflow {
     const v = p.value;
     const locked: JobInfo["locked"] = {};
     if (!isMap(v) || isAlias(v)) {
-      jobs.push({ id, needs: [], matrix: null, concurrency: false, locked: { job: "job is not a block mapping" } });
+      jobs.push({ id, needs: [], matrix: null, concurrency: false, steps: 0, env: 0, locked: { job: "job is not a block mapping" } });
       continue;
     }
     if (v.flow) locked.job = "flow-style job";
@@ -121,6 +126,8 @@ export function parseWorkflow(text: string): ParsedWorkflow {
       timeout: scalarStr(field("timeout-minutes")),
       matrix: matrixOf(v),
       concurrency: !!get(v, "concurrency"),
+      steps: countOf(get(v, "steps")?.value),
+      env: countOf(get(v, "env")?.value),
       locked,
     });
   }
