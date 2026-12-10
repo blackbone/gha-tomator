@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { structuredPatch } from "diff";
 import type { CiTree } from "@shared/schemas";
-import { api, errorText } from "@/api/client";
+import { api } from "@/api/client";
+import { ErrorText } from "@/components/ErrorText";
 import { Page } from "@/components/Layout";
 import { Alert, Button, Empty } from "@/components/ui";
 import { useRepo, useRepoParams } from "@/features/repo";
@@ -25,7 +26,7 @@ export function Editor({ onPublish }: { onPublish?: PublishFn }) {
   const canWrite = !!repoQ.data?.permissions?.push;
 
   // a failed background refetch keeps the cached repo: only block when there is no repo data at all
-  if (tree.isError || (repoQ.isError && !repoQ.data)) return <Page><Alert>{errorText(tree.error ?? repoQ.error)}</Alert></Page>;
+  if (tree.isError || (repoQ.isError && !repoQ.data)) return <Page><Alert><ErrorText error={tree.error ?? repoQ.error} /></Alert></Page>;
   if (tree.isPending || repoQ.isPending) return <Page><Empty>Loading workflows…</Empty></Page>;
   if (tree.data.baseHead === null)
     return (

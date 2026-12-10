@@ -9,6 +9,7 @@ import { createEditorStore, type EditorStore } from "./store";
 type FlowProps = {
   nodes: Node[];
   nodesDraggable: boolean;
+  deleteKeyCode: string | null;
   onNodeDragStop: (e: unknown, node: Node, nodes: Node[]) => void;
   onNodeClick: (e: unknown, node: Node) => void;
   onPaneClick: () => void;
@@ -46,6 +47,8 @@ describe("Canvas", () => {
     show(false);
     expect(flow.props.nodes.map((n) => n.id)).toEqual([B, `${B}#lint`, `${B}#test`]);
     expect(flow.props.nodesDraggable).toBe(false);
+    // a node's own `draggable: true` would override nodesDraggable
+    expect(flow.props.nodes.some((n) => n.draggable)).toBe(false);
   });
 
   it("moves every dragged node once with its final position and rebuilds the graph", () => {
@@ -56,6 +59,11 @@ describe("Canvas", () => {
     expect(store.getState().positions).toEqual({ v: 1, groups: { [B]: { x: 300, y: 400 } }, nodes: { [`${B}#lint`]: { x: 5, y: 6 } } });
     expect(node(`${B}#lint`).position).toEqual({ x: 5, y: 6 });
     expect(node(B).position).toEqual({ x: 300, y: 400 });
+  });
+
+  it("turns off keyboard deletion, which would only drop nodes locally", () => {
+    show();
+    expect(flow.props.deleteKeyCode).toBeNull();
   });
 
   it("maps clicks to the store selection and keeps it across rebuilds", () => {

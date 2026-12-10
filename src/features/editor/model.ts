@@ -68,7 +68,7 @@ export function buildGraph(files: (CiFile & { text: string })[], layout: Layout 
     const h = Math.max(140, ...[...pos.values()].map((p) => p.y + NH + PAD));
     const gp = layout?.groups[fk] ?? { x: cx, y: rowY[r] };
     nodes.push({
-      id: fk, type: "group", position: gp, draggable: true, selectable: false,
+      id: fk, type: "group", position: gp, selectable: false,
       data: { label: f.path, branch: f.branch, readonly, error: p.ok ? undefined : p.error, jobs: jobs.length } satisfies GroupNodeData,
       style: { width: w, height: h },
     });
@@ -76,7 +76,7 @@ export function buildGraph(files: (CiFile & { text: string })[], layout: Layout 
     rowMaxH = Math.max(rowMaxH, h);
     for (const j of jobs) {
       const id = nodeId(fk, j.id);
-      nodes.push({ id, type: "job", parentId: fk, extent: "parent", position: pos.get(j.id)!, data: { job: j, fk, readonly, highlight: highlight.has(id) } satisfies JobNodeData, draggable: true, connectable: !readonly });
+      nodes.push({ id, type: "job", parentId: fk, extent: "parent", position: pos.get(j.id)!, data: { job: j, fk, readonly, highlight: highlight.has(id) } satisfies JobNodeData, connectable: !readonly });
       for (const n of j.needs)
         if (jobs.some((x) => x.id === n)) edges.push({ id: `needs:${nodeId(fk, n)}->${id}`, source: nodeId(fk, n), target: id, deletable: !readonly, markerEnd: "arrow" as never, data: { kind: "needs" } });
       const u = parseUses(j.uses);

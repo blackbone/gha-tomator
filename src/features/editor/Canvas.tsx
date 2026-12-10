@@ -30,6 +30,7 @@ export function Canvas({ store, tree, owner, repo, canWrite }: { store: EditorSt
       edges={graph.edges}
       nodeTypes={nodeTypes}
       onNodesChange={(changes) => setNodes((ns) => changes.applyTo(ns))}
+      deleteKeyCode={null /* deletion must go through store.deleteJob (patches the YAML), not local node state */}
       onNodeDragStop={(_, _node, dragged) => {
         for (const n of dragged) store.move(n.id, n.position.x, n.position.y);
       }}

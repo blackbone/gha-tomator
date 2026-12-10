@@ -57,6 +57,13 @@ describe("Editor", () => {
     expect(screen.queryByText(/Write access required/)).toBeNull();
   });
 
+  it("offers the SAML SSO authorize link when an org blocks the token", async () => {
+    const { ApiError } = await import("@/api/client");
+    m.api.mockRejectedValue(new ApiError(403, { message: "sso", sso_url: "https://github.com/orgs/acme/sso" }));
+    show();
+    expect((await screen.findByText(/Authorize/)).getAttribute("href")).toBe("https://github.com/orgs/acme/sso");
+  });
+
   it("keeps the workspace when a repo refetch fails but cached data exists", async () => {
     m.repo = { ...writable, isError: true, error: new Error("boom") };
     show();
