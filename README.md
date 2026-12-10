@@ -1,0 +1,63 @@
+# githubkins
+
+A stateless web panel for GitHub Actions: runs per workflow with a `workflow_dispatch` form and run cards, plus a CI editor that shows jobs across workflow files as a graph and publishes changes to the `ci` branch as a commit or a PR. GitHub stores everything; the panel (a React SPA served by a Cloudflare Worker) acts only with the signed-in user's GitHub App user token. Spec: [docs/spec.md](docs/spec.md), technical plan: [docs/tech-plan.md](docs/tech-plan.md), UI mockups: [docs/ui/](docs/ui/README.md).
+
+## Local development
+
+```sh
+pnpm i
+cp .dev.vars.example .dev.vars
+openssl rand -base64 32   # paste as SESSION_KEY in .dev.vars
+pnpm dev                  # http://localhost:5173
+pnpm test
+```
+
+Fill `.dev.vars` with the client ID and client secret of your **dev** GitHub App (see below), and set `GITHUB_APP_SLUG` to its slug. `.dev.vars` is gitignored and overrides `vars` from `wrangler.jsonc`.
+
+## GitHub App
+
+Create one App per environment: dev (`http://localhost:5173`), preview and production. In GitHub: Settings → Developer settings → GitHub Apps → New GitHub App.
+
+- **Public**: "Any account" can install it.
+- **Callback URL**: `<origin>/auth/callback`, e.g. `http://localhost:5173/auth/callback`.
+- **Expire user authorization tokens**: on.
+- **Request user authorization (OAuth) during installation**: on.
+- **Webhook**: off (uncheck "Active").
+- **Repository permissions** ([tech-plan §6](docs/tech-plan.md#6-github-app-permission-matrix)): Metadata read, Contents write, Workflows write, Actions write, Pull requests write. No account or organization permissions.
+
+Then copy the Client ID, generate a client secret, and note the App slug (the last part of `https://github.com/apps/<slug>`). Don't generate a private key: the panel doesn't use one.
+
+### Installing
+
+- **Personal account**: open `https://github.com/apps/<slug>/installations/new`, pick your account and the repositories.
+- **Organization**: an org owner installs the App the same way and picks the repositories. A member who isn't an owner can only request the installation; an owner approves it under the org's Settings → GitHub Apps → Pending requests. If the org uses SAML SSO, each user must also authorize their session for that org on GitHub, or its repositories return 403/404.
+
+Access in the panel = what the user can do in the repository ∩ the App permissions ∩ the repositories selected in the installation.
+
+## Deploy: Cloudflare Workers Builds
+
+Deploys run in Cloudflare, not in this repo's CI. In the Cloudflare dashboard: Workers & Pages → Create → Import a repository, then link this repo.
+
+| Setting | Production Worker `githubkins` | Preview Worker `githubkins-preview` |
+|---|---|---|
+| Branch | production branch (`main`) | branch you deploy for testing |
+| Build command | `pnpm i --frozen-lockfile && pnpm build` | same |
+| Deploy command | `npx wrangler deploy` | `npx wrangler deploy` |
+| Build variable | — | `CLOUDFLARE_ENV=preview` |
+| GitHub App | production App | preview App |
+
+`pnpm build` runs `vite build`; `@cloudflare/vite-plugin` writes the deployable Worker config to `dist/`, and plain `wrangler deploy` picks it up. The environment is chosen at build time by `CLOUDFLARE_ENV` (it selects `env.preview` in `wrangler.jsonc`), so don't pass `--env` to `wrangler deploy`.
+
+Preview uses a separate Worker with a fixed URL because a GitHub App only accepts exact callback URLs: register `https://githubkins-preview.<your-subdomain>.workers.dev/auth/callback` in the preview App. Per-branch preview URLs work only if you add each one as a callback URL too.
+
+Per Worker, under Settings → Variables and Secrets:
+
+- Secrets: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_KEY` (`openssl rand -base64 32`, a different key per Worker).
+- Plain var `GITHUB_APP_SLUG` lives in `wrangler.jsonc` (`vars` and `env.preview.vars`). Replace the placeholder slugs with your Apps' slugs; values set only in the dashboard are overwritten on the next deploy.
+
+## Secrets
+
+- The repository stores no tokens. `.dev.vars` is gitignored.
+- A user's GitHub access token lives only in their own encrypted `HttpOnly` cookie, for at most 8 hours. It is never sent to the browser's JS, stored or logged. No refresh token is kept.
+- The server has two secrets: the App client secret (GitHub requires it to exchange the sign-in code for a token) and `SESSION_KEY`, which encrypts the cookie. Both are Cloudflare secrets, or in `.dev.vars` locally.
+- No personal access token, installation token or App private key is used anywhere.
