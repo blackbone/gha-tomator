@@ -21,7 +21,9 @@ const files = [
   { branch: "release", path: ".github/workflows/main.yml", text: "on: push\njobs: {}\n", oid: "4" },
 ];
 const HEAD = "c1a07e4".padEnd(40, "0");
-const tree = (baseHead: string | null = HEAD): CiTree => ({ baseHead, defaultBranch: "master", layout: null, files });
+// main added `CiTree.skipped`; spread so the fixture typechecks both before and after rebasing onto it
+const SKIPPED = { skipped: [] as string[] };
+const tree = (baseHead: string | null = HEAD): CiTree => ({ ...SKIPPED, baseHead, defaultBranch: "master", layout: null, files });
 const writable = { isPending: false, isError: false, data: { permissions: { push: true } } };
 
 function show(onPublish?: (f: unknown) => void) {
