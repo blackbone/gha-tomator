@@ -25,8 +25,12 @@ describe("CI workflow", () => {
     expect(wf.concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
   });
 
-  it("checks out by ref name, without persisted credentials", () => {
-    expect(steps.find((s) => s.uses?.startsWith("actions/checkout@"))?.with).toEqual({ ref: "${{ github.ref }}", "persist-credentials": false });
+  it("checks out the triggering SHA-256 commit without persisting the token", () => {
+    const checkout = steps[0]?.run ?? "";
+    expect(checkout).toContain("git init -q --object-format=sha256");
+    expect(checkout).toContain('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+    expect(checkout).not.toMatch(/git config|remote add/);
+    expect(steps.some((s) => s.uses?.startsWith("actions/checkout@"))).toBe(false);
   });
 
   it("sets up pnpm from packageManager and Node 24", () => {
@@ -38,7 +42,7 @@ describe("CI workflow", () => {
   });
 
   it("installs, typechecks, tests and builds in order, without secrets or deploy", () => {
-    expect(steps.flatMap((s) => (s.run ? [s.run] : []))).toEqual(["pnpm i --frozen-lockfile", "pnpm typecheck", "pnpm test", "pnpm build"]);
+    expect(steps.slice(1).flatMap((s) => (s.run ? [s.run] : []))).toEqual(["pnpm i --frozen-lockfile", "pnpm typecheck", "pnpm test", "pnpm build"]);
     expect(ci).not.toMatch(/secrets\.|deploy/i);
   });
 });

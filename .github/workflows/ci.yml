@@ -17,11 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-        with:
-          # repo uses SHA-256 object ids; fetching by github.sha fails, so fetch the ref by name
-          ref: ${{ github.ref }}
-          persist-credentials: false
+      # actions/checkout inits a SHA-1 repo and this one is SHA-256, so check out with git directly
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth=1 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "+$GITHUB_REF:refs/ci"
+          git checkout -q --detach refs/ci
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
