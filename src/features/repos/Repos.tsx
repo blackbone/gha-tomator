@@ -1,14 +1,17 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate } from "react-router";
 import { api, errorText, repoPath } from "@/api/client";
 import type { Installation, Perms, RepoItem, Run } from "@/api/types";
 import { Page } from "@/components/Layout";
-import { Alert, Input, Pill } from "@/components/ui";
+import { Alert, Button, Input, Pill } from "@/components/ui";
 import { StatusText } from "@/components/status";
 import { useMe } from "@/features/auth/auth";
 import { installUrl, useInstallations } from "@/features/auth/Install";
 import { ago } from "@/lib/utils";
+import { orderInstallations, orderRepos } from "./order";
+import { orgSsoUrl } from "@/api/sso";
+import { ErrorText, ssoUrlOf } from "@/components/ErrorText";
 
 export const access = (p?: Perms) => (!p ? "—" : p.admin ? "admin" : p.maintain ? "maintain" : p.push ? "write" : p.triage ? "triage" : "read");
 
@@ -38,11 +41,11 @@ function LastRun({ repo }: { repo: RepoItem }) {
 }
 
 const PREVIEW = 5;
-function Group({ inst, me, filter, slug }: { inst: Installation; me: string; filter: string; slug: string | null }) {
+function Group({ inst, me, filter, slug, ssoHidden }: { inst: Installation; me: string; filter: string; slug: string | null; ssoHidden: boolean }) {
   const [all, setAll] = useState(false);
   const q = useInfiniteQuery({
     queryKey: ["inst-repos", inst.id],
-    queryFn: ({ pageParam }) => api<{ total: number; repos: RepoItem[] }>(`/api/installations/${inst.id}/repos?per_page=100&page=${pageParam}`),
+    queryFn: ({ pageParam }) => api<{ total: number; repos: RepoItem[]; sso_partial?: string[] }>(`/api/installations/${inst.id}/repos?per_page=100&page=${pageParam}`),
     initialPageParam: 1,
     getNextPageParam: (last, pages) => (pages.reduce((n, p) => n + p.repos.length, 0) < last.total ? pages.length + 1 : undefined),
     staleTime: 60_000,
@@ -51,12 +54,14 @@ function Group({ inst, me, filter, slug }: { inst: Installation; me: string; fil
   useEffect(() => {
     if (wantAll && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage();
   }, [wantAll, q.hasNextPage, q.isFetchingNextPage, q]);
-  const repos = useMemo(() => (q.data?.pages.flatMap((p) => p.repos) ?? []).sort((a, b) => Date.parse(b.pushed_at) - Date.parse(a.pushed_at)), [q.data]);
+  const repos = useMemo(() => orderRepos(q.data?.pages.flatMap((p) => p.repos) ?? []), [q.data]);
   const f = filter.toLowerCase();
   const shown = filter ? repos.filter((r) => r.full_name.toLowerCase().includes(f)) : all ? repos : repos.slice(0, PREVIEW);
   const total = q.data?.pages[0]?.total ?? 0;
   if (filter && q.isSuccess && !shown.length && !q.hasNextPage) return null;
   const personal = inst.account.login === me;
+  const ssoUrl = ssoUrlOf(q.error);
+  const sso = ssoUrl ?? (ssoHidden || q.data?.pages.some((p) => p.sso_partial?.length) ? orgSsoUrl(inst.account.login) : undefined);
   return (
     <section className={`border rounded-lg overflow-hidden ${personal ? "border-accent/40" : "border-border"}`}>
       <div className="px-4 py-2.5 bg-panel flex items-center gap-2.5 flex-wrap">
@@ -68,10 +73,11 @@ function Group({ inst, me, filter, slug }: { inst: Installation; me: string; fil
         <div className="flex-1" />
         <a href={inst.html_url} target="_blank" rel="noreferrer" className="text-xs">Manage on GitHub ↗</a>
       </div>
-      {q.isError && <div className="p-3"><Alert>{errorText(q.error)}</Alert></div>}
+      {sso && <div className="p-3"><Alert kind="warn"><a href={sso} target="_blank" rel="noreferrer">Authorize for {inst.account.login} (SAML SSO) ↗</a></Alert></div>}
+      {q.isError && !ssoUrl && <div className="p-3"><Alert>{errorText(q.error)}</Alert></div>}
       {q.isPending && <div className="px-4 py-3 border-t border-border-soft text-fg-muted text-[13px]">Loading…</div>}
       {shown.map((r) => (
-        <Link key={r.id} to={`/${r.owner}/${r.name}/actions`} className="flex flex-wrap gap-4 items-center px-4 py-3 border-t border-border-soft text-fg hover:bg-panel hover:no-underline">
+        <Link key={r.id} to={`/${r.owner}/${r.name}/actions`} className={`flex flex-wrap gap-4 items-center px-4 py-3 border-t border-border-soft text-fg hover:bg-panel hover:no-underline ${r.archived ? "opacity-60" : ""}`}>
           <span className="mono text-[13px] flex-[1_1_220px]">
             {r.name}
             {r.private && <span className="text-fg-subtle"> · private</span>}
@@ -100,10 +106,12 @@ export function Repos() {
   const me = useMe().data!;
   const [filter, setFilter] = useState("");
   const q = useInstallations();
-  const insts = useMemo(
-    () => [...(q.data?.installations ?? [])].sort((a, b) => (a.account.login === me.login ? -1 : b.account.login === me.login ? 1 : a.account.login.localeCompare(b.account.login))),
-    [q.data, me.login],
-  );
+  const qc = useQueryClient();
+  // only lists without data (what resetQueries leaves), not search/"Show all" page loads or focus refetches
+  const checking = useIsFetching({ queryKey: ["inst-repos"], predicate: (x) => x.state.data === undefined }) > 0 || q.isFetching;
+  const insts = useMemo(() => orderInstallations(q.data?.installations ?? [], me.login), [q.data, me.login]);
+  // org ids the installations list hid or flagged until the token is SAML-authorized
+  const ssoOrgs = useMemo(() => new Set(q.data?.sso_partial), [q.data?.sso_partial]);
 
   if (q.isSuccess && !insts.length) return <Navigate to="/install" replace />;
 
@@ -116,8 +124,17 @@ export function Repos() {
       </div>
       <Input aria-label="Search repositories" placeholder="Search repositories" value={filter} onChange={(e) => setFilter(e.target.value)} className="py-2" autoFocus />
       {q.isPending && <div className="text-fg-muted">Loading installations…</div>}
-      {q.isError && <Alert>{errorText(q.error)}</Alert>}
-      {insts.map((i) => <Group key={i.id} inst={i} me={me.login} filter={filter.trim()} slug={me.appSlug} />)}
+      {q.isError && <Alert><ErrorText error={q.error} /></Alert>}
+      {[...ssoOrgs].some((id) => !insts.some((i) => String(i.account.id) === id)) && <Alert kind="warn">Some organizations are hidden until you authorize your token for their SAML SSO on GitHub.</Alert>}
+      {insts.map((i) => <Group key={i.id} inst={i} me={me.login} filter={filter.trim()} slug={me.appSlug} ssoHidden={ssoOrgs.has(String(i.account.id))} />)}
+      <div className="border border-border rounded-lg px-4 py-3 flex flex-wrap items-center gap-3 text-[13px] text-fg-muted">
+        <span className="flex-[1_1_320px]">
+          <span className="text-fg font-medium">Don't see an organization?</span> An org owner must{" "}
+          <a href={installUrl(me.appSlug)} target="_blank" rel="noreferrer">install the App ↗</a> on it, or a member can request it there. Orgs that restrict GitHub App access must also approve it.
+        </span>
+        {/* repo lists are cached too: reset (not invalidate) so only page 1 reloads; search fetches the rest on demand */}
+        <Button onClick={() => { q.refetch(); qc.resetQueries({ queryKey: ["inst-repos"] }); }} disabled={checking}>{checking ? "Checking…" : "Check again"}</Button>
+      </div>
       <span className="text-xs text-fg-subtle">Only repos where the App is installed and you have access are listed. Read-only repos show workflows and runs, without Run or Publish.</span>
     </Page>
   );

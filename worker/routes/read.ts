@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { unzipSync, strFromU8 } from "fflate";
 import { parse } from "yaml";
 import type { HonoEnv } from "../env";
-import { gh, ghFetch, GhError, graphql, passthrough } from "../gh";
+import { gh, ghError, ghFetch, GhError, graphql, passthrough } from "../gh";
 
 const q = (o: Record<string, string | number | undefined>) => {
   const s = new URLSearchParams();
@@ -25,7 +25,7 @@ export const read = new Hono<HonoEnv>()
   .get("/installations", (c) =>
     passthrough(c, "/user/installations?per_page=100", (j) => ({
       total: j.total_count,
-      installations: j.installations.map((i: any) => ({ id: i.id, account: { login: i.account.login, type: i.account.type, avatar_url: i.account.avatar_url }, repository_selection: i.repository_selection, html_url: i.html_url })),
+      installations: j.installations.map((i: any) => ({ id: i.id, account: { id: i.account.id, login: i.account.login, type: i.account.type, avatar_url: i.account.avatar_url }, repository_selection: i.repository_selection, html_url: i.html_url })),
     })))
   .get("/installations/:id{[0-9]+}/repos", (c) =>
     passthrough(c, `/user/installations/${c.req.param("id")}/repositories?${q({ per_page: c.req.query("per_page") ?? 30, page: c.req.query("page") })}`, (j) => ({
@@ -58,7 +58,7 @@ export const repo = new Hono<HonoEnv>()
     if (!a) return c.json({ result: null });
     const z = await ghFetch(c, `/repos/${o}/${r}/actions/artifacts/${a.id}/zip`, { redirect: "manual" });
     const loc = z.headers.get("location");
-    if (!loc) throw new GhError(z.status, await z.json().catch(() => null));
+    if (!loc) throw await ghError(z);
     const blob = await fetch(loc); // short-lived signed URL, no auth header
     if (!blob.ok) throw new GhError(502, { message: `artifact download ${blob.status}` });
     const buf = new Uint8Array(await blob.arrayBuffer());

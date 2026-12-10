@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateWorkflow, validateWorkflowFull } from "./validate";
+import { cycleIfConnect, cycleMessage, validateWorkflow, validateWorkflowFull } from "./validate";
 
 const REUSABLE = `on:
   workflow_call:
@@ -78,5 +78,22 @@ describe("validateWorkflow", () => {
       { path: "f.yml", job: "a", message: "job a: needs runs-on or uses" },
       { path: "f.yml", job: "b", message: "job b: needs unknown job zz" },
     ]);
+  });
+});
+
+describe("cycleMessage", () => {
+  const jobs = [
+    { id: "prepare", needs: [] },
+    { id: "compile", needs: ["prepare"] },
+    { id: "package", needs: ["compile"] },
+  ];
+  it("shows the cycle in arrow direction starting at the edge target", () => {
+    const c = cycleIfConnect(jobs, "package", "prepare")!;
+    expect(cycleMessage("package", "prepare", c)).toBe("Edge package → prepare rejected: cycle prepare → compile → package → prepare");
+  });
+  it("ignores a cycle already in the file that the new edge is not part of", () => {
+    const withCycle = [...jobs, { id: "x", needs: ["y"] }, { id: "y", needs: ["x"] }];
+    expect(cycleIfConnect(withCycle, "prepare", "package")).toBeNull();
+    expect(cycleIfConnect(withCycle, "package", "prepare")).toEqual(["prepare", "package", "compile", "prepare"]);
   });
 });

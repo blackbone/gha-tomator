@@ -1,13 +1,12 @@
 import { Hono } from "hono";
 import type { HonoEnv, Session } from "./env";
-import { clearCookie, getSealed, setSealed } from "./session";
+import { b64u, clearCookie, getSealed, setSealed } from "./session";
 import { csrf } from "./guard";
 import { safeBack, signInErrorUrl, type SignInError } from "../shared/auth";
 
-const rand = (n = 32) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const rand = (n = 32) => b64u(crypto.getRandomValues(new Uint8Array(n)));
 async function s256(v: string) {
-  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)));
-  return btoa(String.fromCharCode(...h)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v))));
 }
 const redirectUri = (url: string) => new URL("/auth/callback", url).toString();
 

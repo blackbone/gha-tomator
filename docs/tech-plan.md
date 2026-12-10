@@ -41,7 +41,7 @@ Browser ── same origin ──► Cloudflare Worker (single deploy)
 | YAML tab | CodeMirror 6 | lighter than Monaco |
 | API | Hono on Workers, Zod, fflate (unzip `result` artifact) | |
 | GitHub client | `@octokit/core` + `@octokit/plugin-rest-endpoint-methods` + `@octokit/graphql` | `fetch`-based. Verify Workers compatibility in the spike (P0). Fallback: a thin `fetch` wrapper. |
-| Tests | Vitest (logic, YAML patches, Worker routes via `@cloudflare/vitest-pool-workers`), Playwright (flows) | |
+| Tests | Vitest (logic, YAML patches, Worker routes via `@cloudflare/vitest-plugin`, formerly `vitest-pool-workers`), Playwright (flows) | |
 
 ## 3. Project layout
 
