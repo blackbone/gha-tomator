@@ -3,11 +3,11 @@ import type { PublishBody } from "@shared/schemas";
 import { parseWorkflow } from "@/lib/yaml/workflow";
 import { fileName } from "./model";
 
-/** A ci file as loaded (`before`, "" when new) and as edited (`after`, null when deleted). */
-export type Changed = { path: string; before: string; after: string | null };
+/** A ci file as loaded (`before`, null when new) and as edited (`after`, null when deleted). */
+export type Changed = { path: string; before: string | null; after: string | null };
 
-/** Text differs, and it isn't a file created and deleted again in this session (that path doesn't exist on ci). */
-const isChanged = (f: Changed) => f.after !== f.before && !(f.before === "" && f.after === null);
+/** Created then deleted again is `null → null`, so it drops out with the unchanged files. */
+const isChanged = (f: Changed) => f.after !== f.before;
 
 export const publishBody = (changed: Changed[], baseHead: string, mode: PublishBody["mode"], message: string): PublishBody => ({
   files: changed.filter(isChanged).map((f) => ({ path: f.path, content: f.after })),
@@ -17,7 +17,7 @@ export const publishBody = (changed: Changed[], baseHead: string, mode: PublishB
 });
 
 /** Job id → needs; empty for a new file, null when the YAML doesn't parse. */
-const jobs = (text: string) => {
+const jobs = (text: string | null) => {
   if (!text) return new Map<string, string[]>();
   const p = parseWorkflow(text);
   return p.ok ? new Map(p.jobs.map((j) => [j.id, j.needs])) : null;
@@ -53,8 +53,10 @@ export function defaultMessage(changed: Changed[]): string {
 
 export type Rebased = { ok: true; text: string } | { ok: false; conflict: "deleted" | "overlap" };
 
-/** Re-apply the local edit (original → edited) onto the fresh upstream text; fresh null = deleted upstream. */
-export function rebase(original: string, edited: string, fresh: string | null): Rebased {
+/** Re-apply the local edit (original → edited) onto the fresh upstream text; null original = new file, null fresh = absent upstream. */
+export function rebase(original: string | null, edited: string, fresh: string | null): Rebased {
+  // new file: fine while upstream still lacks it (or created the same text); never merge into someone else's file
+  if (original === null) return fresh === null || fresh === edited ? { ok: true, text: edited } : { ok: false, conflict: "overlap" };
   if (fresh === null) return { ok: false, conflict: "deleted" };
   if (fresh === original) return { ok: true, text: edited };
   const text = applyPatch(fresh, structuredPatch("a", "b", original, edited));

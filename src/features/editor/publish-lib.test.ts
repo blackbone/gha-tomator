@@ -29,8 +29,12 @@ describe("publishBody", () => {
     });
   });
 
+  it("keeps the delete of an existing empty file", () => {
+    expect(publishBody([{ path: P, before: "", after: null }], SHA, "commit", "m").files).toEqual([{ path: P, content: null }]);
+  });
+
   it("drops a file created and deleted again", () => {
-    const gone = { path: ".github/workflows/tmp.yml", before: "", after: null };
+    const gone = { path: ".github/workflows/tmp.yml", before: null, after: null };
     expect(publishBody([gone, { path: P, before: WF, after: null }], SHA, "pr", "m").files).toEqual([{ path: P, content: null }]);
     expect(defaultMessage([gone, { path: P, before: WF, after: null }])).toBe("ci(build): delete build.yml");
   });
@@ -57,7 +61,7 @@ describe("defaultMessage", () => {
     expect(defaultMessage([{ path: P, before: WF, after }])).toBe("ci(build): add job sign; package needs prepare");
     expect(defaultMessage([
       { path: P, before: WF, after: WF + "# c\n" },
-      { path: ".github/ci-graph.json", before: "", after: "{}" },
+      { path: ".github/ci-graph.json", before: null, after: "{}" },
       { path: ".github/workflows/same.yml", before: WF, after: WF },
     ])).toBe("ci(build, ci-graph): build: update build.yml; ci-graph: update ci-graph.json");
   });
@@ -76,6 +80,11 @@ describe("rebase", () => {
   });
   it("conflict on the same line", () => {
     expect(rebase(original, edited, original.replace("l2\n", "l2 upstream\n"))).toEqual({ ok: false, conflict: "overlap" });
+  });
+  it("new file: kept while absent upstream, conflict when upstream created it differently", () => {
+    expect(rebase(null, "a: 1\n", null)).toEqual({ ok: true, text: "a: 1\n" });
+    expect(rebase(null, "a: 1\n", "a: 1\n")).toEqual({ ok: true, text: "a: 1\n" });
+    expect(rebase(null, "a: 1\n", "b: 2\n")).toEqual({ ok: false, conflict: "overlap" });
   });
   it("conflict when deleted upstream", () => {
     expect(rebase(original, edited, null)).toEqual({ ok: false, conflict: "deleted" });
