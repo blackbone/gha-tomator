@@ -10,7 +10,11 @@ cp .dev.vars.example .dev.vars
 openssl rand -base64 32   # paste as SESSION_KEY in .dev.vars
 pnpm dev                  # http://localhost:5173
 pnpm test
+pnpm exec playwright install chromium   # once
+pnpm e2e                  # builds, serves on :4173, runs e2e/; BASE_URL=<url> pnpm e2e targets a deployed Worker
 ```
+
+The E2E workflow runs the same suite against the repository variable `PREVIEW_URL` (`https://githubkins-preview.<your-subdomain>.workers.dev`); without it, it builds and serves the commit itself.
 
 Fill `.dev.vars` with the client ID and client secret of your **dev** GitHub App (see below), and set `GITHUB_APP_SLUG` to its slug. `.dev.vars` is gitignored and overrides `vars` from `wrangler.jsonc`.
 

@@ -8,6 +8,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "e2e": "playwright test",
     "cf-typegen": "wrangler types worker/env.d.ts"
   },
   "dependencies": {
@@ -33,6 +34,7 @@
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.72.1",
     "@cloudflare/workers-types": "^5.20261207.1",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/diff": "^8.0.0",
     "@types/node": "^26.6.11",
