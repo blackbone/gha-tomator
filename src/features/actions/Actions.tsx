@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { Play } from "lucide-react";
-import { api, errorText } from "@/api/client";
+import { api } from "@/api/client";
+import { ErrorText } from "@/components/ErrorText";
 import type { Run, Workflow } from "@/api/types";
 import { Page } from "@/components/Layout";
 import { Alert, Button, Empty, Input, Section, Select } from "@/components/ui";
@@ -48,7 +49,7 @@ export function Actions() {
   const item = (active: boolean) => cn("w-full text-left px-4 py-2 border-b border-border-soft last:border-b-0 flex items-center gap-2 cursor-pointer hover:bg-panel", active && "bg-muted");
   return (
     <Page wide>
-      {wfs.isError && <Alert>{errorText(wfs.error)}</Alert>}
+      {wfs.isError && <Alert><ErrorText error={wfs.error} /></Alert>}
       <div className="flex flex-wrap gap-5 items-start">
         <Section title="Workflows" className="flex-[1_1_240px] max-w-full md:max-w-[300px]">
           <button onClick={() => set({ workflow: null, run: null })} className={item(!sel)}><span className="font-medium">All workflows</span></button>
@@ -104,7 +105,7 @@ export function Actions() {
           </div>
 
           <Section title="Runs">
-            {runs.isError && <div className="p-3"><Alert>{errorText(runs.error)}</Alert></div>}
+            {runs.isError && <div className="p-3"><Alert><ErrorText error={runs.error} /></Alert></div>}
             {runs.isSuccess && !runs.data.runs.length && <Empty>No runs match.</Empty>}
             {!!runs.data?.runs.length && <RunsTable runs={runs.data.runs} now={now} branch />}
           </Section>

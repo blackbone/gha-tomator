@@ -18,4 +18,4 @@ export type PublishBody = z.infer<typeof PublishBody>;
 export type PublishResult = { mode: "commit"; oid: string; url: string } | { mode: "pr"; url: string; number: number; branch: string };
 
 export type CiFile = { branch: string; path: string; text: string; oid: string };
-export type CiTree = { baseHead: string | null; defaultBranch: string; files: CiFile[]; layout: string | null };
+export type CiTree = { baseHead: string | null; defaultBranch: string; files: CiFile[]; layout: string | null; skipped: string[] };

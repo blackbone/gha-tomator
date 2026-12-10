@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import { strToU8, zipSync } from "fflate";
+import { call, mockGitHub, sessionCookie } from "./helpers";
+
+const API = "https://api.github.com";
+const RUN = `${API}/repos/octo/repo/actions/runs/9`;
+const get = async (path: string) => call(path, { headers: { Cookie: await sessionCookie() } });
+const owner = (login: string, type: "User" | "Organization", id: number) => ({ login, type, id, avatar_url: `https://avatars.githubusercontent.com/u/${id}` });
+
+describe("installations", () => {
+  it("maps personal and org installations", async () => {
+    mockGitHub({
+      [`GET ${API}/user/installations?per_page=100`]: () =>
+        Response.json({
+          total_count: 2,
+          installations: [
+            { id: 1, account: owner("octo", "User", 10), repository_selection: "all", html_url: "h1", app_id: 5 },
+            { id: 2, account: owner("acme", "Organization", 20), repository_selection: "selected", html_url: "h2", permissions: {} },
+          ],
+        }),
+    });
+    expect(await (await get("/api/installations")).json()).toEqual({
+      total: 2,
+      installations: [
+        { id: 1, account: owner("octo", "User", 10), repository_selection: "all", html_url: "h1" },
+        { id: 2, account: owner("acme", "Organization", 20), repository_selection: "selected", html_url: "h2" },
+      ],
+    });
+  });
+
+  it("maps installation repos with their owner login", async () => {
+    const repo = (name: string, login: string) => ({ id: name.length, name, full_name: `${login}/${name}`, owner: { login, type: "x" }, private: true, permissions: { push: true }, default_branch: "main", pushed_at: "t", archived: false, size: 1 });
+    const calls = mockGitHub({
+      [`GET ${API}/user/installations/2/repositories?per_page=30&page=2`]: () => Response.json({ total_count: 2, repositories: [repo("app", "acme"), repo("dots", "octo")] }),
+    });
+    const res = await get("/api/installations/2/repos?page=2");
+    expect(calls).toHaveLength(1);
+    expect(await res.json()).toEqual({
+      total: 2,
+      repos: [
+        { id: 3, name: "app", full_name: "acme/app", owner: "acme", private: true, permissions: { push: true }, default_branch: "main", pushed_at: "t", archived: false },
+        { id: 4, name: "dots", full_name: "octo/dots", owner: "octo", private: true, permissions: { push: true }, default_branch: "main", pushed_at: "t", archived: false },
+      ],
+    });
+  });
+});
+
+describe("GET /runs/:id", () => {
+  it("merges run, jobs and artifacts", async () => {
+    mockGitHub({
+      [`GET ${RUN}`]: () => Response.json({ id: 9, name: "CI", status: "completed", conclusion: "success", actor: { login: "octo" }, head_commit: { message: "m", author: { name: "O" } } }),
+      [`GET ${RUN}/jobs?per_page=100&filter=latest`]: () =>
+        Response.json({ jobs: [{ id: 1, name: "build", status: "completed", conclusion: "success", labels: ["ubuntu-latest"], steps: [{ number: 1, name: "s", status: "completed", conclusion: "success", started_at: "a", completed_at: "b", extra: 1 }] }] }),
+      [`GET ${RUN}/artifacts?per_page=100`]: () => Response.json({ artifacts: [{ id: 3, name: "result", size_in_bytes: 10, expired: false, expires_at: "e", created_at: "c", archive_download_url: "x" }] }),
+    });
+    const body: any = await (await get("/api/r/octo/repo/runs/9")).json();
+    expect(body.run).toMatchObject({ id: 9, name: "CI", conclusion: "success", actor: "octo", head_commit: { message: "m", author: "O" }, referenced_workflows: [] });
+    expect(body.jobs).toEqual([{ id: 1, name: "build", status: "completed", conclusion: "success", labels: ["ubuntu-latest"], workflow_sha: null, steps: [{ number: 1, name: "s", status: "completed", conclusion: "success", started_at: "a", completed_at: "b" }] }]);
+    expect(body.artifacts).toEqual([{ id: 3, name: "result", size_in_bytes: 10, expired: false, expires_at: "e", created_at: "c" }]);
+  });
+});
+
+describe("GET /runs/:id/result", () => {
+  const SIGNED = "https://pipelines.actions.githubusercontent.com/zip?sig=s";
+  const mock = (zip: Uint8Array, artifacts = [{ id: 3, name: "result", expired: false }]) =>
+    mockGitHub({
+      [`GET ${RUN}/artifacts?name=result`]: () => Response.json({ artifacts }),
+      [`GET ${API}/repos/octo/repo/actions/artifacts/3/zip`]: () => new Response(null, { status: 302, headers: { location: SIGNED } }),
+      [`GET ${SIGNED}`]: () => new Response(zip),
+    });
+  const result = async () => (await get("/api/r/octo/repo/runs/9/result")).json();
+
+  it("follows the redirect manually, downloads without Authorization and parses result.json", async () => {
+    const calls = mock(zipSync({ "result.json": strToU8('{"ok":true,"n":1}') }));
+    expect(await result()).toEqual({ result: { ok: true, n: 1 } });
+    const [, zip, blob] = calls;
+    expect(zip!.redirect).toBe("manual");
+    expect(zip!.headers.get("Authorization")).toMatch(/^Bearer /);
+    expect(blob!.url).toBe(SIGNED);
+    expect(blob!.headers.get("Authorization")).toBeNull();
+  });
+
+  it("rejects result.json over 64 KB", async () => {
+    mock(zipSync({ "result.json": strToU8(JSON.stringify({ s: "x".repeat(65_536) })) }));
+    expect(await result()).toEqual({ result: null, error: "result.json missing or > 64 KB" });
+  });
+
+  it("rejects non-JSON", async () => {
+    mock(zipSync({ "result.json": strToU8("not json") }));
+    expect(await result()).toEqual({ result: null, error: "result.json is not JSON" });
+  });
+
+  it("null without a live result artifact", async () => {
+    const calls = mock(new Uint8Array(), [{ id: 3, name: "result", expired: true }]);
+    expect(await result()).toEqual({ result: null });
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("GET /file", () => {
+  it.each(["../secrets", ".github/../../x", "a//..//b"])("rejects %s without calling GitHub", async (path) => {
+    const calls = mockGitHub({});
+    const res = await get(`/api/r/octo/repo/file?path=${encodeURIComponent(path)}`);
+    expect(res.status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("decodes a file", async () => {
+    mockGitHub({ [`GET ${API}/repos/octo/repo/contents/.github/workflows/a.yml?ref=ci`]: () => Response.json({ type: "file", path: ".github/workflows/a.yml", sha: "s", content: btoa("on: push\n").replace(/(.{4})/g, "$1\n") }) });
+    expect(await (await get("/api/r/octo/repo/file?path=.github/workflows/a.yml&ref=ci")).json()).toEqual({ path: ".github/workflows/a.yml", sha: "s", text: "on: push\n" });
+  });
+});
+
+describe("GET /workflows", () => {
+  it("sets dispatchable from the file text", async () => {
+    const files: Record<string, string> = {
+      "string.yml": "on: workflow_dispatch\njobs: {}\n",
+      "list.yml": "on: [push, workflow_dispatch]\n",
+      "map.yml": "on:\n  workflow_dispatch:\n    inputs:\n      x: { type: string }\n",
+      "push.yml": "on: push\n",
+      "broken.yml": "on: [\n",
+    };
+    const path = (f: string) => `.github/workflows/${f}`;
+    mockGitHub({
+      [`GET ${API}/repos/octo/repo/actions/workflows?per_page=100`]: () =>
+        Response.json({ workflows: [...Object.keys(files), "missing.yml"].map((f, id) => ({ id, name: f, path: path(f), state: "active", html_url: "h" })) }),
+      [`POST ${API}/graphql`]: () =>
+        Response.json({ data: { repository: { defaultBranchRef: { name: "main" }, object: { entries: Object.entries(files).map(([f, text]) => ({ path: path(f), object: { text } })) } } } }),
+    });
+    const body: any = await (await get("/api/r/octo/repo/workflows")).json();
+    expect(body.default_branch).toBe("main");
+    expect(Object.fromEntries(body.workflows.map((w: any) => [w.name, w.dispatchable]))).toEqual({
+      "string.yml": true, "list.yml": true, "map.yml": true, "push.yml": false, "broken.yml": false, "missing.yml": false,
+    });
+  });
+});
