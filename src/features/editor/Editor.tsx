@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
+import { useMatch, useNavigate } from "react-router";
 import { structuredPatch } from "diff";
 import type { CiFile, CiTree } from "@shared/schemas";
 import { api } from "@/api/client";
@@ -13,13 +14,12 @@ import { Canvas } from "./Canvas";
 import { FileList } from "./FileList";
 import { CI, fileKey } from "./model";
 import { Properties } from "./Properties";
+import { Publish } from "./Publish";
 import { createEditorStore, useEditor, type ChangedFile, type EditorStore } from "./store";
 import { confirmDeleteJobs, ErrorBanner, Toolbar } from "./Toolbar";
 
-type PublishFn = (files: ChangedFile[]) => void;
-
-/** CI editor route: loads the `ci` tree once per visit and hands it to the workspace. */
-export function Editor({ onPublish }: { onPublish?: PublishFn }) {
+/** CI editor routes (graph and `publish`): load the `ci` tree once per visit and share one store between both screens. */
+export function Editor() {
   const { owner, repo, base } = useRepoParams();
   const repoQ = useRepo();
   // A snapshot per visit: no refetch while open (it would reload the store), no cache across visits (stale baseHead).
@@ -41,22 +41,27 @@ export function Editor({ onPublish }: { onPublish?: PublishFn }) {
     );
   return (
     <ReactFlowProvider>
-      <Workspace key={`${owner}/${repo}/${canWrite}`} tree={tree.data} owner={owner} repo={repo} canWrite={canWrite} onPublish={onPublish} />
+      <Workspace key={`${owner}/${repo}/${canWrite}`} tree={tree.data} owner={owner} repo={repo} base={base} canWrite={canWrite} />
     </ReactFlowProvider>
   );
 }
 
-function Workspace({ tree, owner, repo, canWrite, onPublish }: { tree: CiTree; owner: string; repo: string; canWrite: boolean; onPublish?: PublishFn }) {
+function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTree; owner: string; repo: string; base: string; canWrite: boolean }) {
   const [store] = useState(() => {
     const s = createEditorStore({ owner, repo, canWrite });
-    s.load(tree, { restore: true });
+    s.load(initial, { restore: true });
     return s;
   });
+  // the store's tree, not the prop: publish and rebase replace it
+  const tree = useEditor(store, (s) => s.tree!);
+  const publishing = !!useMatch("/:owner/:repo/editor/publish");
+  const navigate = useNavigate();
   const { fitView } = useReactFlow();
   // cached by texts, positions and pin state: re-renders on edits, and on moves/Pin layout while pinned
   const changed = useEditor(store, () => store.changedFiles());
   const changedKeys = useMemo(() => new Set(changed.map((f) => fileKey({ branch: CI, path: f.path }))), [changed]);
 
+  if (publishing) return <Publish store={store} owner={owner} repo={repo} base={base} canWrite={canWrite} />;
   return (
     <main className="flex-1 flex flex-col min-h-0">
       {!canWrite && (
@@ -64,7 +69,7 @@ function Workspace({ tree, owner, repo, canWrite, onPublish }: { tree: CiTree; o
           <Alert kind="warn">Write access required: you can view the graph, but editing needs push permission on {owner}/{repo}.</Alert>
         </div>
       )}
-      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={onPublish} />
+      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={() => navigate("publish")} />
       <div className="flex-1 min-h-[480px] grid grid-cols-1 md:grid-cols-[220px_1fr] xl:grid-cols-[220px_1fr_280px]">
         <aside className="hidden md:block border-r border-border-soft bg-bg-inset overflow-y-auto">
           <FileList
@@ -90,7 +95,7 @@ function Workspace({ tree, owner, repo, canWrite, onPublish }: { tree: CiTree; o
   );
 }
 
-function TopBar({ store, files, canWrite, baseHead, changed, onPublish }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish?: PublishFn }) {
+function TopBar({ store, files, canWrite, baseHead, changed, onPublish }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish: () => void }) {
   const hunks = useMemo(() => changed.reduce((n, f) => n + structuredPatch(f.path, f.path, f.before, f.after, "", "", { context: 0 }).hunks.length, 0), [changed]);
   const tab = (active: boolean) => cn("px-2.5 py-1 rounded text-[12px]", active ? "bg-muted text-fg" : "text-fg-muted disabled:opacity-50");
   return (
@@ -104,7 +109,7 @@ function TopBar({ store, files, canWrite, baseHead, changed, onPublish }: { stor
       {canWrite && <Toolbar store={store} files={files} />}
       <div className="flex-1" />
       <span className="text-[12px] text-fg-muted">{changed.length ? `${plural(hunks, "change")} in ${plural(changed.length, "file")}` : "No changes"}</span>
-      <Button variant="primary" size="sm" disabled={!changed.length} onClick={() => onPublish?.(changed)}>Publish…</Button>
+      <Button variant="primary" size="sm" disabled={!changed.length} onClick={onPublish}>Publish…</Button>
     </div>
   );
 }

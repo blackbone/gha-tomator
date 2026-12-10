@@ -58,43 +58,45 @@ export function cycleMessage(source: string, target: string, cycle: string[]) {
   return `Edge ${source} → ${target} rejected: cycle ${[...cycle].reverse().join(" → ")}`;
 }
 
-export type Issue = { path: string; job?: string; message: string; line?: number };
+/** Which publish check an issue fails: YAML parse, workflow schema, `needs` references, `needs` cycles. */
+export type IssueKind = "parse" | "schema" | "ref" | "cycle";
+export type Issue = { path: string; kind: IssueKind; job?: string; message: string; line?: number };
 
 /** Unknown `needs` references and cycles: what the Actions schema cannot see. */
 function graphIssues(path: string, jobs: JobInfo[]): Issue[] {
   const issues: Issue[] = [];
   const ids = new Set(jobs.map((j) => j.id));
-  for (const j of jobs) for (const n of j.needs) if (!ids.has(n)) issues.push({ path, job: j.id, message: `job ${j.id}: needs unknown job ${n}` });
+  for (const j of jobs) for (const n of j.needs) if (!ids.has(n)) issues.push({ path, kind: "ref", job: j.id, message: `job ${j.id}: needs unknown job ${n}` });
   const c = findCycle(jobs);
-  if (c) issues.push({ path, job: c[0], message: `needs cycle: ${c.join(" → ")}` });
+  if (c) issues.push({ path, kind: "cycle", job: c[0], message: `needs cycle: ${c.join(" → ")}` });
   return issues;
 }
 
 /** Cheap synchronous checks: YAML parse, `on:`, runs-on/uses, `needs` references and cycles. */
 export function validateWorkflow(path: string, text: string): Issue[] {
   const p = parseWorkflow(text);
-  if (!p.ok) return [{ path, message: p.error }];
+  if (!p.ok) return [{ path, kind: "parse", message: p.error }];
   const issues: Issue[] = [];
-  if (p.on === undefined) issues.push({ path, message: "missing on:" });
-  for (const j of p.jobs) if (!j.runsOn && !j.uses) issues.push({ path, job: j.id, message: `job ${j.id}: needs runs-on or uses` });
+  if (p.on === undefined) issues.push({ path, kind: "schema", message: "missing on:" });
+  for (const j of p.jobs) if (!j.runsOn && !j.uses) issues.push({ path, kind: "schema", job: j.id, message: `job ${j.id}: needs runs-on or uses` });
   return [...issues, ...graphIssues(path, p.jobs)];
 }
 
 /** Full validation: the Actions workflow schema (with lines) plus `needs` references and cycles. */
 export async function validateWorkflowFull(path: string, text: string): Promise<Issue[]> {
   const p = parseWorkflow(text);
-  if (!p.ok) return [{ path, message: p.error }];
+  if (!p.ok) return [{ path, kind: "parse", message: p.error }];
   // The schema parser expands aliases itself (an alias bomb takes seconds): let yaml's alias-count guard refuse it first.
   try {
     parseDocument(text).toJS();
   } catch (e) {
-    return [{ path, message: (e as Error).message }];
+    return [{ path, kind: "parse", message: (e as Error).message }];
   }
   // Loaded on demand: the parser and its schema JSON stay out of the main bundle.
   const { parseWorkflow: parseSchema, NoOperationTraceWriter } = await import("@actions/workflow-parser");
   const { context } = parseSchema({ name: path, content: text }, new NoOperationTraceWriter());
   // The schema already reports a missing `on:` and runs-on/uses, so the cheap duplicates are left out.
   // shortcut: schema issues carry a line but no job id (JobInfo has no ranges), add job ranges when the graph must highlight them.
-  const schema = context.errors.getErrors().map((e): Issue => ({ path, message: e.rawMessage, line: e.range?.start.line }));
+  const schema = context.errors.getErrors().map((e): Issue => ({ path, kind: "schema", message: e.rawMessage, line: e.range?.start.line }));
   return [...schema, ...graphIssues(path, p.jobs)];
 }

@@ -1,7 +1,8 @@
 import { applyPatch, structuredPatch } from "diff";
-import type { PublishBody } from "@shared/schemas";
+import type { CiTree, PublishBody, PublishResult } from "@shared/schemas";
+import { ApiError, errorText } from "@/api/client";
 import { parseWorkflow } from "@shared/yaml/workflow";
-import { fileName, LAYOUT_PATH } from "./model";
+import { CI, fileKey, fileName, LAYOUT_PATH } from "./model";
 
 /** A ci file as loaded (`before`, null when new) and as edited (`after`, null when deleted). */
 export type Changed = { path: string; before: string | null; after: string | null };
@@ -55,10 +56,12 @@ export type Rebased = { ok: true; text: string } | { ok: false; conflict: "delet
 
 /** Re-apply the local edit (original → edited) onto the fresh upstream text; null original = new file, null fresh = absent upstream. */
 export function rebase(original: string | null, edited: string, fresh: string | null): Rebased {
-  // new file: fine while upstream still lacks it (or created the same text); never merge into someone else's file
-  if (original === null) return fresh === null || fresh === edited ? { ok: true, text: edited } : { ok: false, conflict: "overlap" };
+  // new file (null, or "" for one put back after an upstream delete): fine while upstream still lacks it (or created the same text);
+  // never merge into someone else's file
+  if (!original) return fresh === null || fresh === edited ? { ok: true, text: edited } : { ok: false, conflict: "overlap" };
   if (fresh === null) return { ok: false, conflict: "deleted" };
-  if (fresh === original) return { ok: true, text: edited };
+  // upstream already has the edit (e.g. our own write whose response was lost)
+  if (fresh === original || fresh === edited) return { ok: true, text: edited };
   const text = applyPatch(fresh, structuredPatch("a", "b", original, edited));
   return text === false ? { ok: false, conflict: "overlap" } : { ok: true, text };
 }
@@ -69,3 +72,44 @@ export const rebaseFile = (f: Changed & { after: string }, fresh: string | null)
 
 export const compareUrl = (owner: string, repo: string, base: string, head: string) =>
   `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${base}...${head}`;
+
+export type Conflict = { path: string; conflict: "deleted" | "overlap" };
+
+/**
+ * Rebase every edited ci workflow onto `fresh` (the layout file is regenerated from positions, so it is skipped).
+ * A conflicting file keeps the user's text for a manual fix; one deleted upstream is put back as a new file so the edit isn't lost.
+ */
+export function rebaseAll(changed: Changed[], fresh: CiTree): { tree: CiTree; texts: Record<string, string>; conflicts: Conflict[] } {
+  const files = [...fresh.files], texts: Record<string, string> = {}, conflicts: Conflict[] = [];
+  for (const f of changed) {
+    if (f.path === LAYOUT_PATH || f.after === null) continue;
+    const up = files.find((x) => x.branch === CI && x.path === f.path);
+    const r = rebase(f.before, f.after, up?.text ?? null);
+    if (!r.ok) conflicts.push({ path: f.path, conflict: r.conflict });
+    if (!up) files.push({ branch: CI, path: f.path, text: "", oid: "" });
+    texts[fileKey({ branch: CI, path: f.path })] = r.ok ? r.text : f.after;
+  }
+  return { tree: { ...fresh, files }, texts, conflicts };
+}
+
+/** What the publish screen shows after Write. */
+export type Outcome =
+  | { kind: "done"; result: PublishResult }
+  | { kind: "stale"; head: string | null }
+  | { kind: "protected"; message: string }
+  /** `mode`: what was written (set by the caller), since the radio can change before Reload. */
+  | { kind: "unknown"; mode?: PublishBody["mode"] }
+  | { kind: "error"; text: string };
+
+/** Write response (result or thrown error) → banner. A failed fetch or an unreadable 2xx body leaves the write outcome unknown. */
+export function outcomeOf(r: { result: PublishResult | null } | { error: unknown }): Outcome {
+  if ("result" in r) return r.result?.url ? { kind: "done", result: r.result } : { kind: "unknown" };
+  const e = r.error;
+  if (e instanceof ApiError) {
+    if (e.status === 409 && e.body?.error === "stale") return { kind: "stale", head: typeof e.body.head === "string" ? e.body.head : null };
+    if (e.status === 409 && e.body?.error === "protected") return { kind: "protected", message: e.message };
+    return { kind: "error", text: errorText(e) };
+  }
+  // fetch() rejects with a TypeError when the request or response was lost on the network
+  return e instanceof TypeError ? { kind: "unknown" } : { kind: "error", text: errorText(e) };
+}

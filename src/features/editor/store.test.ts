@@ -211,6 +211,25 @@ describe("editor store", () => {
     expect(newer.getState().restoredFromOlderBase).toBe(false);
   });
 
+  it("rebase takes the fresh tree as base, keeps positions and persists the rebased edits", () => {
+    const s = createEditorStore({ owner: "acme", repo: "app", canWrite: true });
+    s.load(tree(), { restore: false });
+    s.move(n(B, "lint"), 1, 2);
+    s.setPinned(true);
+    const head = "b".repeat(40), upstream = BUILD.replace("echo pkg", "echo pkg2");
+    s.rebase(tree(head, upstream), { [B]: upstream + "# mine\n", [E]: "ignored", "ci:gone.yml": "ignored" });
+    const st = s.getState();
+    expect(st.tree!.baseHead).toBe(head);
+    expect(st.original[B]).toBe(upstream);
+    expect(st.texts[B]).toBe(upstream + "# mine\n");
+    expect(st.texts[E]).toBe(ENTRY);
+    expect(st.positions.nodes[n(B, "lint")]).toEqual({ x: 1, y: 2 });
+    expect(st.pinned).toBe(true);
+    expect(st.restoredFromOlderBase).toBe(false);
+    expect(s.editBase()).toBe(head);
+    expect(JSON.parse(mem.get("gk:editor:acme/app")!)).toEqual({ baseHead: head, texts: { [B]: upstream + "# mine\n" } });
+  });
+
   it("drops saved state when edits are reverted and ignores garbage", () => {
     const s = make();
     s.setField(n(B, "lint"), "name", "L");

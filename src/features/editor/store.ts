@@ -168,6 +168,18 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     layout: (): Layout => s.positions,
 
     load,
+    /** `ci` HEAD the current edits were made against (≠ `tree.baseHead` while `restoredFromOlderBase`). */
+    editBase: () => editBase,
+    /** After a rebase: `tree` becomes the base, `edited` (file key → text) the edits on top of it; positions and pin stay. */
+    rebase(tree: CiTree, edited: Record<string, string>) {
+      const original = Object.fromEntries(tree.files.map((f) => [fileKey(f), f.text]));
+      const texts = { ...original };
+      for (const [fk, t] of Object.entries(edited)) if (fk in original && fk.startsWith(`${CI}:`)) texts[fk] = t;
+      editBase = tree.baseHead;
+      set({ tree, original, texts, selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false });
+      persist(Object.fromEntries(Object.entries(texts).filter(([k, t]) => t !== original[k])));
+      return OK;
+    },
     /** After publish: take the fresh tree as the new base and drop saved edits. */
     reset(tree: CiTree) {
       try {

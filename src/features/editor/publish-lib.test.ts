@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { compareUrl, defaultMessage, publishBody, rebase, rebaseFile } from "./publish-lib";
+import { ApiError } from "@/api/client";
+import { compareUrl, defaultMessage, outcomeOf, publishBody, rebase, rebaseAll, rebaseFile } from "./publish-lib";
 
 const P = ".github/workflows/build.yml";
 const WF = `on: workflow_call
@@ -104,4 +105,71 @@ describe("rebaseFile", () => {
 
 it("compareUrl", () => {
   expect(compareUrl("org", "repo", "abc", "ci-edit/me-1")).toBe("https://github.com/org/repo/compare/abc...ci-edit/me-1");
+});
+
+describe("rebase of an already written edit", () => {
+  it("takes upstream text equal to the edit as a clean rebase", () => {
+    expect(rebase("a: 1\n", "a: 2\n", "a: 2\n")).toEqual({ ok: true, text: "a: 2\n" });
+  });
+});
+
+describe("rebase of a file put back after an upstream delete", () => {
+  it("treats the empty original as a new file: no merge into a file ci created again", () => {
+    expect(rebase("", "mine: 1\n", "theirs: 1\n")).toEqual({ ok: false, conflict: "overlap" });
+    expect(rebase("", "mine: 1\n", null)).toEqual({ ok: true, text: "mine: 1\n" });
+  });
+});
+
+describe("rebaseAll", () => {
+  const tree = (files: { path: string; text: string }[]) => ({ baseHead: "b".repeat(40), defaultBranch: "master", layout: null, skipped: [], files: files.map((f) => ({ branch: "ci", oid: "", ...f })) });
+  const lines = Array.from({ length: 20 }, (_, i) => `l${i}`).join("\n") + "\n";
+
+  it("rebases clean files, keeps the user's text on conflicts, re-adds deleted files and skips the layout", () => {
+    const fresh = tree([
+      { path: "a.yml", text: lines.replace("l19", "l19 up") },
+      { path: "b.yml", text: lines.replace("l1\n", "l1 up\n") },
+    ]);
+    const r = rebaseAll(
+      [
+        { path: "a.yml", before: lines, after: lines.replace("l1\n", "l1 me\n") },
+        { path: "b.yml", before: lines, after: lines.replace("l1\n", "l1 me\n") },
+        { path: "c.yml", before: "x: 1\n", after: "x: 2\n" },
+        { path: ".github/ci-graph.json", before: "", after: "{}" },
+      ],
+      fresh,
+    );
+    expect(r.texts).toEqual({
+      "ci:a.yml": lines.replace("l1\n", "l1 me\n").replace("l19", "l19 up"),
+      "ci:b.yml": lines.replace("l1\n", "l1 me\n"),
+      "ci:c.yml": "x: 2\n",
+    });
+    expect(r.conflicts).toEqual([{ path: "b.yml", conflict: "overlap" }, { path: "c.yml", conflict: "deleted" }]);
+    expect(r.tree.files.map((f) => [f.path, f.text])).toEqual([["a.yml", fresh.files[0]!.text], ["b.yml", fresh.files[1]!.text], ["c.yml", ""]]);
+    expect(fresh.files).toHaveLength(2); // input untouched
+  });
+});
+
+describe("outcomeOf", () => {
+  const commit = { mode: "commit" as const, oid: SHA, url: "https://github.com/o/r/commit/x" };
+
+  it("maps a result to done, an empty body to unknown", () => {
+    expect(outcomeOf({ result: commit })).toEqual({ kind: "done", result: commit });
+    expect(outcomeOf({ result: null })).toEqual({ kind: "unknown" });
+  });
+
+  it("maps 409 stale with and without head", () => {
+    expect(outcomeOf({ error: new ApiError(409, { error: "stale", message: "moved", head: "c".repeat(40) }) })).toEqual({ kind: "stale", head: "c".repeat(40) });
+    expect(outcomeOf({ error: new ApiError(409, { error: "stale", head: null }) })).toEqual({ kind: "stale", head: null });
+  });
+
+  it("maps 409 protected with GitHub's message", () => {
+    expect(outcomeOf({ error: new ApiError(409, { error: "protected", message: "Protected branch update failed" }) })).toEqual({ kind: "protected", message: "Protected branch update failed" });
+  });
+
+  it("maps a network failure to unknown and the rest to errorText", () => {
+    expect(outcomeOf({ error: new TypeError("Failed to fetch") })).toEqual({ kind: "unknown" });
+    expect(outcomeOf({ error: new ApiError(422, { error: "invalid", message: "a.yml: bad" }) })).toEqual({ kind: "error", text: "422: a.yml: bad" });
+    expect(outcomeOf({ error: new ApiError(403, { message: "Resource not accessible" }) })).toEqual({ kind: "error", text: "Forbidden: Resource not accessible" });
+    expect(outcomeOf({ error: new Error("boom") })).toEqual({ kind: "error", text: "boom" });
+  });
 });
