@@ -59,7 +59,9 @@ describe("YamlPane", () => {
     type(view, view.state.doc.length, "  bad: [\n");
     act(() => vi.advanceTimersByTime(DEBOUNCE_MS));
     expect(store.getState().texts[B]).toBe(`${BUILD}  bad: [\n`);
-    expect(screen.getByRole("region", { name: "Issues" }).textContent).not.toContain("No issues");
+    const issue = screen.getByRole("button", { name: /^line 9\b/ });
+    fireEvent.click(issue);
+    expect(cursorLine(view)).toBe(9);
   });
 
   it("is read-only for entry files and without push permission", () => {
@@ -88,6 +90,18 @@ describe("YamlPane", () => {
     type(view, 0, "# x\n");
     unmount();
     expect(store.getState().texts[B]!.startsWith("# x\n")).toBe(true);
+  });
+
+  it("flushes typing on blur, so a toolbar edit right after keeps both changes", () => {
+    const { store, view } = show();
+    type(view, 0, "# typed\n");
+    fireEvent.blur(view.contentDOM);
+    act(() => void store.addJob(B, "pkg"));
+    act(() => vi.advanceTimersByTime(DEBOUNCE_MS));
+    const text = store.getState().texts[B]!;
+    expect(text.startsWith("# typed\n")).toBe(true);
+    expect(text).toContain("  pkg:");
+    expect(view.state.doc.toString()).toBe(text);
   });
 
   it("keeps CRLF line endings", () => {

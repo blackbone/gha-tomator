@@ -6,7 +6,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { validateWorkflow } from "@shared/yaml/validate";
-import { jobLines } from "@shared/yaml/workflow";
+import { parseWorkflow } from "@shared/yaml/workflow";
 import { CI, fileKey, splitNode } from "./model";
 import { useEditor, type EditorStore } from "./store";
 
@@ -36,6 +36,12 @@ const highlight = syntaxHighlighting(
   ]),
 );
 
+const NO_LINES = new Map<string, number>();
+const jobLines = (text: string) => {
+  const p = parseWorkflow(text);
+  return p.ok ? new Map(p.jobs.map((j) => [j.id, j.line])) : NO_LINES;
+};
+
 /** Line of an issue: the job key line for job issues, "at line N" of a YAML parse error, else none. */
 const lineOf = (lines: Map<string, number>, i: { job?: string; message: string }) => (i.job ? lines.get(i.job) : Number(/at line (\d+)/.exec(i.message)?.[1]) || undefined);
 
@@ -44,15 +50,21 @@ const lineOf = (lines: Map<string, number>, i: { job?: string; message: string }
  * `store.setText` after a short pause, and the issues of the stored text are listed below.
  */
 export function YamlPane({ store, canWrite }: { store: EditorStore; canWrite: boolean }) {
+  const tree = useEditor(store, (s) => s.tree);
   // no selection: the first file of the list on the left (ci files sorted by path)
-  const fk = useEditor(store, (s) => s.selection.fileKey ?? (s.tree?.files.map(fileKey).filter((k) => k.startsWith(`${CI}:`)).sort()[0] || Object.keys(s.texts)[0]));
+  const firstFk = useMemo(() => {
+    const keys = tree?.files.map(fileKey) ?? [];
+    return keys.filter((k) => k.startsWith(`${CI}:`)).sort()[0] ?? keys[0];
+  }, [tree]);
+  const fk = useEditor(store, (s) => s.selection.fileKey) ?? firstFk;
   const text = useEditor(store, (s) => (fk === undefined ? undefined : s.texts[fk]));
   const editable = canWrite && !!fk?.startsWith(`${CI}:`);
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const lines = useMemo(() => (text === undefined ? new Map<string, number>() : jobLines(text)), [text]);
   const issues = useMemo(() => (fk && text !== undefined ? validateWorkflow(fk.slice(fk.indexOf(":") + 1), text) : []), [fk, text]);
+  // a second parse only when some issue belongs to a job: a clean file is parsed once per edit
+  const lines = useMemo(() => (text !== undefined && issues.some((i) => i.job) ? jobLines(text) : NO_LINES), [text, issues]);
 
   // One view per file: created with the stored text, scrolled to the selected job's key line.
   useEffect(() => {
@@ -75,6 +87,8 @@ export function YamlPane({ store, canWrite }: { store: EditorStore; canWrite: bo
         highlight,
         EditorState.readOnly.of(!editable),
         EditorView.contentAttributes.of({ "aria-label": `${fk}${editable ? "" : " (read-only)"}` }),
+        // outside controls (toolbar, properties) edit the store text: make it current before they run
+        EditorView.domEventHandlers({ blur: () => flush() }),
         EditorView.updateListener.of((u) => {
           if (!u.docChanged || u.transactions.some((tr) => tr.annotation(fromStore))) return;
           clearTimeout(pending.current);
