@@ -44,7 +44,7 @@ export const repo = new Hono<HonoEnv>()
   .get("/last-run", (c) => passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/actions/runs?per_page=1`, (j) => (j.workflow_runs[0] ? pickRun(j.workflow_runs[0]) : null)))
   .get("/runs/:id{[0-9]+}", async (c) => {
     const base = `/repos/${c.req.param("o")}/${c.req.param("r")}/actions/runs/${c.req.param("id")}`;
-    const parts = await ghParts(c, [base, `${base}/jobs?per_page=100&filter=latest`, `${base}/artifacts?per_page=100`]);
+    const parts = await ghParts<[any, { jobs: any[] }, { artifacts: any[] }]>(c, [base, `${base}/jobs?per_page=100&filter=latest`, `${base}/artifacts?per_page=100`]);
     if (!parts) return c.body(null, 304, { ETag: c.req.header("if-none-match")! });
     const [run, jobs, arts] = parts.data;
     return c.json({

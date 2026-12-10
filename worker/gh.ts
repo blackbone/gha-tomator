@@ -63,8 +63,7 @@ export function withSsoPartial(out: unknown, ssoHeader: string | null) {
 export async function passthrough(c: C, path: string, pick?: (j: any) => unknown) {
   const r = await ghFetch(c, path, { etag: c.req.header("if-none-match") });
   if (r.status === 304) return c.body(null, 304, { ETag: r.headers.get("etag") ?? "" });
-  if (!r.ok) throw await ghError(r);
-  const j = await r.json();
+  const j = await json<any>(r);
   return c.json(withSsoPartial(pick ? pick(j) : j, r.headers.get("x-github-sso")), 200, r.headers.get("etag") ? { ETag: r.headers.get("etag")! } : {});
 }
 
@@ -72,12 +71,14 @@ export async function passthrough(c: C, path: string, pick?: (j: any) => unknown
  * Several GETs behind one composite ETag (see etag.ts). Null when every part answered 304: the caller replies 304.
  * Otherwise parts that answered 304 are refetched in full; parts that changed reuse their 200.
  */
-export async function ghParts(c: C, paths: string[]): Promise<{ data: any[]; etag?: string } | null> {
+export async function ghParts<T extends unknown[]>(c: C, paths: { [K in keyof T]: string }): Promise<{ data: T; etag?: string } | null> {
   const prev = decodeEtag(c.req.header("if-none-match"), paths.length);
   let rs = await Promise.all(paths.map((p, i) => ghFetch(c, p, { etag: prev?.[i] })));
   if (prev && rs.every((r) => r.status === 304)) return null;
+  const bad = rs.find((r) => !r.ok && r.status !== 304);
+  if (bad) await json(bad); // fail before the refetch round, which would spend counted calls (possibly while rate-limited)
   rs = await Promise.all(rs.map((r, i) => (r.status === 304 ? ghFetch(c, paths[i]!) : r)));
-  return { data: await Promise.all(rs.map((r) => json<any>(r))), etag: encodeEtag(rs.map((r) => r.headers.get("etag"))) };
+  return { data: (await Promise.all(rs.map((r) => json(r)))) as T, etag: encodeEtag(rs.map((r) => r.headers.get("etag"))) };
 }
 
 export function onGhError(err: Error, c: C) {
