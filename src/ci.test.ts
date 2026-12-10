@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parse } from "yaml";
+import { parse, parseAllDocuments } from "yaml";
 import ci from "../.github/workflows/ci.yml?raw";
 import pkg from "../package.json";
+import lock from "../pnpm-lock.yaml?raw";
 
 type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
 const wf = parse(ci) as {
@@ -15,6 +16,7 @@ const steps = Object.values(wf.jobs).flatMap((j) => j.steps);
 describe("CI workflow", () => {
   it("runs on push and pull_request with read-only contents", () => {
     expect(Object.keys(wf.on).sort()).toEqual(["pull_request", "push"]);
+    expect(wf.on.push).toEqual({ branches: ["main"] });
     expect(wf.permissions).toEqual({ contents: "read" });
   });
 
@@ -23,8 +25,13 @@ describe("CI workflow", () => {
     expect(wf.concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
   });
 
+  it("checks out by ref name, without persisted credentials", () => {
+    expect(steps.find((s) => s.uses?.startsWith("actions/checkout@"))?.with).toEqual({ ref: "${{ github.ref }}", "persist-credentials": false });
+  });
+
   it("sets up pnpm from packageManager and Node 24", () => {
-    expect(pkg.packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/);
+    const pinned = parseAllDocuments(lock)[0]?.getIn(["importers", ".", "packageManagerDependencies", "pnpm", "version"]);
+    expect(pkg.packageManager).toBe(`pnpm@${pinned}`);
     const pnpm = steps.find((s) => s.uses?.startsWith("pnpm/action-setup@"));
     expect(pnpm?.with?.version).toBeUndefined();
     expect(steps.find((s) => s.uses?.startsWith("actions/setup-node@"))?.with?.["node-version"]).toBe(24);

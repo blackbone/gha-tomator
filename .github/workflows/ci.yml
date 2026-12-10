@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -18,6 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          # repo uses SHA-256 object ids; fetching by github.sha fails, so fetch the ref by name
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
