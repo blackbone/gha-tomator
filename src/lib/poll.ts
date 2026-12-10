@@ -1,9 +1,22 @@
 import { useEffect, useState } from "react";
-import { rateLimitedUntil } from "@/api/client";
+
+const BASE = 60_000, CAP = 15 * 60_000;
+let pausedUntil = 0, strikes = 0;
+
+/** Epoch ms until which polling waits after a 429. */
+export const rateLimitedUntil = () => pausedUntil;
+
+/** On 429: pause for `Retry-After` seconds, else exponential backoff 60 s, 120 s, … capped at 15 min. */
+export function rateLimited(retryAfterS?: number, now = Date.now()) {
+  pausedUntil = now + (retryAfterS ? retryAfterS * 1000 : Math.min(BASE * 2 ** strikes++, CAP));
+}
+
+/** Any successful response resets the backoff schedule. */
+export const rateOk = () => void (strikes = 0);
 
 /** refetchInterval factory: base ms ± 20% jitter, paused while rate-limited. */
 export const every = (ms: number) => () => {
-  const wait = rateLimitedUntil() - Date.now();
+  const wait = pausedUntil - Date.now();
   return wait > 0 ? wait : Math.round(ms * (0.8 + Math.random() * 0.4));
 };
 
