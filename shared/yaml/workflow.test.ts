@@ -152,3 +152,14 @@ describe("validate", () => {
     expect(validateWorkflow("f", FIX)).toEqual([]);
   });
 });
+
+describe("job lines", () => {
+  const lines = (t: string) => {
+    const p = parseWorkflow(t);
+    return p.ok ? p.jobs.map((j) => [j.id, j.line]) : p.error;
+  };
+  it("gives each job key its 1-based line, CRLF and non-mapping jobs included", () => {
+    expect(lines("on: push\njobs:\n  a:\n    runs-on: x\n\n  # c\n  b:\n    runs-on: x\n")).toEqual([["a", 3], ["b", 7]]);
+    expect(lines("on: push\r\njobs:\r\n  a:\r\n    runs-on: x\r\n  b: 1\r\n")).toEqual([["a", 3], ["b", 5]]);
+  });
+});
