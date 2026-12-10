@@ -1,14 +1,13 @@
 import { useMemo } from "react";
-import { X } from "lucide-react";
 import { Button, Input } from "@/components/ui";
+import { plural } from "@/lib/utils";
 import { validateWorkflow } from "@/lib/yaml/validate";
-import { parseWorkflow, type EditField } from "@/lib/yaml/workflow";
-import { CI, fileName, nodeId, splitNode } from "./model";
+import type { EditField } from "@/lib/yaml/workflow";
+import { CI, fileLayout, fileName, nodeId, splitNode } from "./model";
 import { blockReason, FIELDS, readonlyFacts, splitFileKey } from "./properties-lib";
 import { useEditor, type EditorStore } from "./store";
 
 const caption = "text-[12px] text-fg-muted";
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /**
  * Right column of the editor: properties of the selected job (§6.3 item 6, editable fields per §7.2),
@@ -18,17 +17,17 @@ export function Properties({ store, canWrite, onDelete }: { store: EditorStore; 
   const selection = useEditor(store, (s) => s.selection);
   const fk = selection.nodeId ? splitNode(selection.nodeId).fk : selection.fileKey;
   const text = useEditor(store, (s) => (fk ? s.texts[fk] : undefined));
-  const parsed = useMemo(() => (text === undefined ? null : parseWorkflow(text)), [text]);
+  // the canvas already parsed this text: reuse its cached result
+  const layout = useMemo(() => (text === undefined ? null : fileLayout(text)), [text]);
 
-  if (!fk || text === undefined || !parsed) return <p className={`p-4 ${caption}`}>Select a job to see its properties.</p>;
+  if (!fk || text === undefined || !layout) return <p className={`p-4 ${caption}`}>Select a job to see its properties.</p>;
   const { branch, path } = splitFileKey(fk);
   const readonly = branch !== CI;
   const jobId = selection.nodeId && splitNode(selection.nodeId).job;
-  const job = parsed.ok && jobId ? parsed.jobs.find((j) => j.id === jobId) : undefined;
-  if (!job) return <FileSummary path={path} branch={branch} text={text} jobs={parsed.ok ? parsed.jobs.length : 0} />;
+  const job = jobId ? layout.jobs.find((j) => j.id === jobId) : undefined;
+  if (!job) return <FileSummary path={path} branch={branch} text={text} jobs={layout.jobs.length} />;
   const id = nodeId(fk, job.id);
   const ctx = { readonly, canWrite };
-  const needsBlocked = blockReason(job, "needs", ctx);
 
   return (
     <div className="flex flex-col">
@@ -40,20 +39,9 @@ export function Properties({ store, canWrite, onDelete }: { store: EditorStore; 
         <div className="flex flex-col gap-1.5">
           <span className={caption}>needs (arrows on canvas)</span>
           {job.needs.length ? (
-            <ul className="flex gap-1.5 flex-wrap" title={needsBlocked}>
+            <ul aria-label="needs" className="flex gap-1.5 flex-wrap">
               {job.needs.map((n) => (
-                <li key={n} className="mono text-[12px] border border-border rounded-full pl-2.5 pr-1 py-px flex items-center gap-1">
-                  {n}
-                  <button
-                    type="button"
-                    aria-label={`Remove needs ${n}`}
-                    disabled={!!needsBlocked}
-                    onClick={() => store.disconnect(nodeId(fk, n), id)}
-                    className="rounded-full p-0.5 text-fg-muted hover:text-fg hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    <X size={12} aria-hidden />
-                  </button>
-                </li>
+                <li key={n} className="mono text-[12px] border border-border rounded-full px-2.5 py-px">{n}</li>
               ))}
             </ul>
           ) : (

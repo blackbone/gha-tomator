@@ -38,11 +38,11 @@ describe("blockReason", () => {
   it("editable scalar fields have no reason", () => {
     expect(blockReason(jobs.build!, "name", RW)).toBeUndefined();
     expect(blockReason(jobs.build!, "if", RW)).toBeUndefined();
-    expect(blockReason(jobs.aliased!, "needs", RW)).toBeUndefined();
+    expect(blockReason(jobs.aliased!, "runs-on", RW)).toBeUndefined();
   });
   it("read-only file and missing push permission block every field", () => {
     expect(blockReason(jobs.build!, "name", { readonly: true, canWrite: true })).toMatch(/read-only file/);
-    expect(blockReason(jobs.build!, "needs", { readonly: false, canWrite: false })).toBe("write access required");
+    expect(blockReason(jobs.build!, "if", { readonly: false, canWrite: false })).toBe("write access required");
   });
   it("locked fields point to the YAML tab", () => {
     expect(blockReason(jobs.build!, "runs-on", RW)).toBe("not a scalar: edit in the YAML tab");

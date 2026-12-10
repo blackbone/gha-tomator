@@ -8,7 +8,7 @@ import { ErrorText } from "@/components/ErrorText";
 import { Page } from "@/components/Layout";
 import { Alert, Button, Empty } from "@/components/ui";
 import { useRepo, useRepoParams } from "@/features/repo";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import { Canvas } from "./Canvas";
 import { FileList } from "./FileList";
 import { CI, fileKey } from "./model";
@@ -17,7 +17,6 @@ import { createEditorStore, useEditor, type ChangedFile, type EditorStore } from
 import { confirmDeleteJobs, ErrorBanner, Toolbar } from "./Toolbar";
 
 type PublishFn = (files: ChangedFile[]) => void;
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** CI editor route: loads the `ci` tree once per visit and hands it to the workspace. */
 export function Editor({ onPublish }: { onPublish?: PublishFn }) {

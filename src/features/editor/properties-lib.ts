@@ -13,8 +13,8 @@ export const splitFileKey = (fk: string) => {
   return { branch: fk.slice(0, i), path: fk.slice(i + 1) };
 };
 
-/** Why a field (or `needs`) of the job can't be edited from the panel, or undefined when it can. */
-export function blockReason(job: JobInfo, field: EditField | "needs", { readonly, canWrite }: { readonly: boolean; canWrite: boolean }) {
+/** Why a field of the job can't be edited from the panel, or undefined when it can. */
+export function blockReason(job: JobInfo, field: EditField, { readonly, canWrite }: { readonly: boolean; canWrite: boolean }) {
   if (readonly) return "read-only file: only ci workflows can be edited";
   if (!canWrite) return "write access required";
   const locked = job.locked[field] ?? job.locked.job;
