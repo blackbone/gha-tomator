@@ -46,9 +46,38 @@ export const serializeLayout = (l: Layout) =>
 export type JobNodeData = { job: JobInfo; fk: string; readonly: boolean; highlight?: boolean; issue?: string };
 export type GroupNodeData = { label: string; branch: string; readonly: boolean; error?: string; jobs: number };
 
-const NW = 220, NH = 72, PAD = 24, HEAD = 36, GAP = 80;
+/** Job node size. */
+export const NW = 220, NH = 72;
+const PAD = 24, HEAD = 36, GAP = 80;
 
-export function buildGraph(files: (CiFile & { text: string })[], layout: Layout | null, owner: string, repo: string, highlight: Set<string>) {
+type FileLayout = { jobs: JobInfo[]; error?: string; auto: Map<string, { x: number; y: number }> };
+const layoutCache = new Map<string, FileLayout>();
+const CACHE_MAX = 256;
+
+/** Parse + dagre auto layout of one file, cached by text: drags and highlights rebuild the graph without re-parsing. */
+export function fileLayout(text: string): FileLayout {
+  const hit = layoutCache.get(text);
+  if (hit) return hit;
+  const p = parseWorkflow(text);
+  const jobs = p.ok ? p.jobs : [];
+  const g = new dagre.graphlib.Graph();
+  g.setGraph({ rankdir: "LR", nodesep: 24, ranksep: 60, marginx: PAD, marginy: PAD });
+  g.setDefaultEdgeLabel(() => ({}));
+  for (const j of jobs) g.setNode(j.id, { width: NW, height: NH });
+  for (const j of jobs) for (const n of j.needs) if (jobs.some((x) => x.id === n)) g.setEdge(n, j.id);
+  dagre.layout(g);
+  const auto = new Map(jobs.map((j) => {
+    const d = g.node(j.id);
+    return [j.id, { x: d.x - NW / 2, y: d.y - NH / 2 + HEAD }] as const;
+  }));
+  const out: FileLayout = { jobs, error: p.ok ? undefined : p.error, auto };
+  // FIFO bound: every keystroke in the YAML tab makes a new text
+  if (layoutCache.size >= CACHE_MAX) layoutCache.delete(layoutCache.keys().next().value!);
+  layoutCache.set(text, out);
+  return out;
+}
+
+export function buildGraph(files: (CiFile & { text: string })[], layout: Layout | null, owner: string, repo: string, highlight: Set<string>, canWrite: boolean) {
   const nodes: Node[] = [];
   const edges: Edge[] = [];
   const order = [...files].sort((a, b) => Number(a.branch === CI) - Number(b.branch === CI) || a.branch.localeCompare(b.branch) || a.path.localeCompare(b.path));
@@ -62,44 +91,34 @@ export function buildGraph(files: (CiFile & { text: string })[], layout: Layout 
 
   for (const f of order) {
     const fk = fileKey(f);
-    const readonly = f.branch !== CI;
-    const p = parseWorkflow(f.text);
-    const r: "entry" | "ci" = readonly ? "entry" : "ci";
+    const entry = f.branch !== CI;
+    const readonly = entry || !canWrite; // jobs and arrows are editable only in ci files with push permission
+    const p = fileLayout(f.text);
+    const r: "entry" | "ci" = entry ? "entry" : "ci";
     if (row !== r) {
       if (row) rowY.ci = rowY.entry + rowMaxH + GAP * 1.5;
       row = r;
       cx = 0;
       rowMaxH = 0;
     }
-    const jobs = p.ok ? p.jobs : [];
-    // dagre layout inside the file
-    const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: "LR", nodesep: 24, ranksep: 60, marginx: PAD, marginy: PAD });
-    g.setDefaultEdgeLabel(() => ({}));
-    for (const j of jobs) g.setNode(j.id, { width: NW, height: NH });
-    for (const j of jobs) for (const n of j.needs) if (jobs.some((x) => x.id === n)) g.setEdge(n, j.id);
-    dagre.layout(g);
+    const { jobs, auto } = p;
     const pos = new Map<string, { x: number; y: number }>();
-    for (const j of jobs) {
-      const pinned = layout?.nodes[nodeId(fk, j.id)];
-      const d = g.node(j.id);
-      pos.set(j.id, pinned ?? { x: d.x - NW / 2, y: d.y - NH / 2 + HEAD });
-    }
+    for (const j of jobs) pos.set(j.id, layout?.nodes[nodeId(fk, j.id)] ?? auto.get(j.id)!);
     const w = Math.max(280, ...[...pos.values()].map((p) => p.x + NW + PAD));
     const h = Math.max(140, ...[...pos.values()].map((p) => p.y + NH + PAD));
     const gp = layout?.groups[fk] ?? { x: cx, y: rowY[r] };
     nodes.push({
-      id: fk, type: "group", position: gp, draggable: true, selectable: false,
-      data: { label: f.path, branch: f.branch, readonly, error: p.ok ? undefined : p.error, jobs: jobs.length } satisfies GroupNodeData,
+      id: fk, type: "group", position: gp, selectable: false,
+      data: { label: f.path, branch: f.branch, readonly: entry, error: p.error, jobs: jobs.length } satisfies GroupNodeData,
       style: { width: w, height: h },
     });
     cx += w + GAP;
     rowMaxH = Math.max(rowMaxH, h);
     for (const j of jobs) {
       const id = nodeId(fk, j.id);
-      nodes.push({ id, type: "job", parentId: fk, extent: "parent", position: pos.get(j.id)!, data: { job: j, fk, readonly, highlight: highlight.has(id) } satisfies JobNodeData, draggable: true, connectable: !readonly });
+      nodes.push({ id, type: "job", parentId: fk, extent: "parent", position: pos.get(j.id)!, data: { job: j, fk, readonly, highlight: highlight.has(id) } satisfies JobNodeData, connectable: !readonly, deletable: !readonly });
       for (const n of j.needs)
-        if (jobs.some((x) => x.id === n)) edges.push({ id: `needs:${nodeId(fk, n)}->${id}`, source: nodeId(fk, n), target: id, deletable: !readonly, markerEnd: "arrow" as never, data: { kind: "needs" } });
+        if (jobs.some((x) => x.id === n)) edges.push({ id: `needs:${nodeId(fk, n)}->${id}`, source: nodeId(fk, n), target: id, type: readonly ? undefined : "needs", deletable: !readonly, markerEnd: "arrow" as never, data: { kind: "needs" } });
       const u = parseUses(j.uses);
       if (u && u.owner.toLowerCase() === owner.toLowerCase() && u.repo.toLowerCase() === repo.toLowerCase() && ciByPath.has(u.path) && u.ref === CI) usesEdges.push({ from: id, toFk: ciByPath.get(u.path)!, ref: u.ref });
     }

@@ -50,6 +50,7 @@ const tree = (baseHead = "a".repeat(40), build = BUILD): CiTree => ({
   baseHead,
   defaultBranch: "master",
   layout: null,
+  skipped: [],
   files: [
     { branch: "ci", path: ".github/workflows/build.yml", text: build, oid: "1" },
     { branch: "ci", path: ".github/workflows/deploy.yml", text: DEPLOY, oid: "2" },
@@ -105,6 +106,7 @@ describe("editor store", () => {
     expect(r.ok).toBe(false);
     const cycle = !r.ok ? r.cycle : undefined;
     expect(new Set(cycle)).toEqual(new Set([n(B, "lint"), n(B, "test")]));
+    expect(s.getState().error).toBe("Edge test → lint rejected: cycle lint → test → lint");
     expect(s.getState().highlight).toEqual(new Set(cycle));
     expect(s.changedFiles()).toEqual([]);
     s.clearError();

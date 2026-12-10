@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 import type { CiTree } from "@shared/schemas";
 import * as wf from "@/lib/yaml/workflow";
-import { cycleIfConnect } from "@/lib/yaml/validate";
+import { cycleIfConnect, cycleMessage } from "@/lib/yaml/validate";
 import { buildGraph, CI, fileKey, LAYOUT_PATH, layoutOf, nodeId, parseLayout, serializeLayout, splitNode, type Layout } from "./model";
 
 export type EditorState = {
@@ -81,7 +81,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     if (pinned && tree) {
       // the graph as drawn: pinned positions win, everything else is auto-placed; only existing files/jobs
       const files = tree.files.map((f) => ({ ...f, text: texts[fileKey(f)]! }));
-      const before = tree.layout ?? "", after = serializeLayout(layoutOf(buildGraph(files, positions, owner, repo, NO_HIGHLIGHT).nodes));
+      const before = tree.layout ?? "", after = serializeLayout(layoutOf(buildGraph(files, positions, owner, repo, NO_HIGHLIGHT, false).nodes));
       if (after !== before) out.push({ path: LAYOUT_PATH, before, after });
     }
     changedCache = { texts, positions, pinned, out };
@@ -190,7 +190,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
       if (!jobs || !t || !jobs.some((j) => j.id === a.job)) return fail(`job not found in ${b.fk}`);
       if (t.needs.includes(a.job)) return succeed();
       const cycle = cycleIfConnect(jobs, a.job, b.job);
-      if (cycle) return fail(`needs cycle: ${cycle.join(" → ")}`, [...new Set(cycle)].map((j) => nodeId(b.fk, j)));
+      if (cycle) return fail(cycleMessage(a.job, b.job, cycle), [...new Set(cycle)].map((j) => nodeId(b.fk, j)));
       return patch(b.fk, (text) => wf.setNeeds(text, b.job, [...t.needs, a.job]));
     },
     disconnect(source: string, target: string): OpResult {
