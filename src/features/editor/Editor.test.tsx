@@ -113,6 +113,21 @@ describe("Editor", () => {
     fireEvent.click(screen.getByText("Publish…"));
     expect(onPublish).toHaveBeenCalledWith([{ path: ".github/workflows/build.yml", before: BUILD, after }]);
   });
+
+  it("Pin layout alone enables Publish with ci-graph.json, and a move while pinned updates it", async () => {
+    const onPublish = vi.fn();
+    show(onPublish);
+    await screen.findByText("No changes");
+    fireEvent.click(screen.getByRole("button", { name: "Pin layout" }));
+    expect(screen.getByText(/in 1 file$/)).toBeTruthy();
+    const publish = screen.getByText("Publish…") as HTMLButtonElement;
+    expect(publish.disabled).toBe(false);
+    act(() => void m.store!.move("ci:.github/workflows/build.yml#lint", 500, 600));
+    fireEvent.click(publish);
+    const [[sent]] = onPublish.mock.calls as [[{ path: string; after: string }[]]];
+    expect(sent.map((f) => f.path)).toEqual([".github/ci-graph.json"]);
+    expect(JSON.parse(sent[0]!.after).nodes["ci:.github/workflows/build.yml#lint"]).toEqual({ x: 500, y: 600 });
+  });
 });
 
 describe("Editor properties column", () => {

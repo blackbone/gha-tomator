@@ -53,8 +53,8 @@ function Workspace({ tree, owner, repo, canWrite, onPublish }: { tree: CiTree; o
     return s;
   });
   const { fitView } = useReactFlow();
-  useEditor(store, (s) => s.texts); // re-render on edits: the changed-file list below derives from texts
-  const changed = store.changedFiles();
+  // cached by texts, positions and pin state: re-renders on edits, and on moves/Pin layout while pinned
+  const changed = useEditor(store, () => store.changedFiles());
   const changedKeys = useMemo(() => new Set(changed.map((f) => fileKey({ branch: CI, path: f.path }))), [changed]);
 
   return (

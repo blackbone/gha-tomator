@@ -3,7 +3,7 @@ import { useReactFlow } from "@xyflow/react";
 import type { CiFile } from "@shared/schemas";
 import { Button, Input } from "@/components/ui";
 import { JOB_ID } from "@/lib/yaml/workflow";
-import { CI, fileKey, nodeId, NH, NW, splitNode } from "./model";
+import { CI, fileKey, LAYOUT_PATH, nodeId, NH, NW, splitNode } from "./model";
 import { useEditor, type EditorStore } from "./store";
 
 /**
@@ -20,9 +20,10 @@ export function confirmDeleteJobs(store: EditorStore, ids: string[]) {
   }
 }
 
-/** "+ Job" inline form and "Delete job" for the selection. Rendered only with push permission. */
+/** "+ Job" inline form, "Delete job" for the selection, "Auto layout" and the "Pin layout" toggle. Rendered only with push permission. */
 export function Toolbar({ store, files }: { store: EditorStore; files: CiFile[] }) {
   const selection = useEditor(store, (s) => s.selection);
+  const pinned = useEditor(store, (s) => s.pinned);
   const { getInternalNode, getZoom, setCenter } = useReactFlow();
   const [form, setForm] = useState<{ id: string; runsOn: string } | null>(null);
   const editable = (fk?: string) => !!fk && fk.startsWith(`${CI}:`);
@@ -71,6 +72,12 @@ export function Toolbar({ store, files }: { store: EditorStore; files: CiFile[] 
       )}
       <Button size="sm" variant="danger" disabled={!selectedJob} onClick={() => selectedJob && confirmDeleteJobs(store, [selectedJob])}>
         Delete job
+      </Button>
+      <Button size="sm" title="Drop all positions and place every node automatically" onClick={() => store.autoLayout()}>
+        Auto layout
+      </Button>
+      <Button size="sm" variant={pinned ? "primary" : "default"} aria-pressed={pinned} title={`Publish positions to ${LAYOUT_PATH}`} onClick={() => store.setPinned(!pinned)}>
+        Pin layout
       </Button>
     </div>
   );
