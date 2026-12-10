@@ -19,7 +19,8 @@ const api = new Hono<HonoEnv>()
   .route("/r/:o/:r", repo)
   .route("/r/:o/:r", write)
   .route("/r/:o/:r", ci)
-  .notFound((c) => c.json({ error: "not found" }, 404));
+  // A sub-app's notFound is ignored once mounted via app.route; catch-all keeps unknown /api/* off the SPA fallback.
+  .all("*", (c) => c.json({ error: "not found" }, 404));
 
 const app = new Hono<HonoEnv>()
   .use(async (c, next) => {
