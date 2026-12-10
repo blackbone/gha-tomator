@@ -130,8 +130,8 @@ export function Repos() {
           <span className="text-fg font-medium">Don't see an organization?</span> An org owner must{" "}
           <a href={installUrl(me.appSlug)} target="_blank" rel="noreferrer">install the App ↗</a> on it, or a member can request it there. Orgs that restrict GitHub App access must also approve it.
         </span>
-        {/* repo lists are cached too: a just-added repo must show up in an existing group */}
-        <Button onClick={() => { q.refetch(); qc.invalidateQueries({ queryKey: ["inst-repos"] }); }} disabled={q.isFetching}>{q.isFetching ? "Checking…" : "Check again"}</Button>
+        {/* repo lists are cached too: reset (not invalidate) so only page 1 reloads; search fetches the rest on demand */}
+        <Button onClick={() => { q.refetch(); qc.resetQueries({ queryKey: ["inst-repos"] }); }} disabled={q.isFetching}>{q.isFetching ? "Checking…" : "Check again"}</Button>
       </div>
       <span className="text-xs text-fg-subtle">Only repos where the App is installed and you have access are listed. Read-only repos show workflows and runs, without Run or Publish.</span>
     </Page>
