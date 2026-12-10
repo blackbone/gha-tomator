@@ -86,6 +86,13 @@ describe("/auth/logout", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it.each([["no", undefined], ["an unreadable", "__Host-s=garbage.value"]])("signs out without revoking when there is %s session", async (_, Cookie) => {
+    const calls = mockGitHub({});
+    const res = await call("/auth/logout", { method: "POST", headers: Cookie ? { ...CSRF, Cookie } : CSRF });
+    expect(res.status).toBe(204);
+    expect(calls).toHaveLength(0);
+  });
+
   it("clears the cookie and revokes the token", async () => {
     const calls = mockGitHub({ "DELETE https://api.github.com/applications/test-client-id/token": () => new Response(null, { status: 204 }) });
     const res = await call("/auth/logout", { method: "POST", headers: { ...CSRF, Cookie: await sessionCookie() } });

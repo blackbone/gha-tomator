@@ -24,6 +24,10 @@ describe("repo params", () => {
     expect((await call(`/api/r/${o}/repo/branches`, { headers: { Cookie: await sessionCookie() } })).status).toBe(400);
   });
 
+  it("rejects a bad repo name", async () => {
+    expect((await call("/api/r/octo/a%20b/branches", { headers: { Cookie: await sessionCookie() } })).status).toBe(400);
+  });
+
   it("lets valid names through", async () => {
     mockGitHub({ "GET https://api.github.com/repos/oc-to.x_1/re.po/branches?per_page=100": () => Response.json([]) });
     expect((await call("/api/r/oc-to.x_1/re.po/branches", { headers: { Cookie: await sessionCookie() } })).status).toBe(200);
