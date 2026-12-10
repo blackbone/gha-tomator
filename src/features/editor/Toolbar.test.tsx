@@ -39,6 +39,20 @@ const addJob = (id: string, runsOn = "") => {
 };
 
 describe("Toolbar", () => {
+  it("Auto layout drops positions; Pin layout toggles the ci-graph.json change", () => {
+    act(() => void store.move(`${B}#lint`, 5, 6));
+    fireEvent.click(screen.getByText("Auto layout"));
+    expect(store.layout()).toEqual({ v: 1, groups: {}, nodes: {} });
+    const pin = screen.getByRole("button", { name: "Pin layout" });
+    expect(pin.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(pin);
+    expect(pin.getAttribute("aria-pressed")).toBe("true");
+    expect(store.changedFiles().map((f) => f.path)).toEqual([".github/ci-graph.json"]);
+    fireEvent.click(pin);
+    expect(pin.getAttribute("aria-pressed")).toBe("false");
+    expect(store.changedFiles()).toEqual([]);
+  });
+
   it("adds a job to the first ci file, selects and centers it", () => {
     m.getInternalNode.mockReturnValue({ internals: { positionAbsolute: { x: 10, y: 20 } } });
     addJob("sign", "macos-latest");
