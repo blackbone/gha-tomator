@@ -22,4 +22,8 @@ describe("orderRepos", () => {
     const out = orderRepos([repo("old", "2026-01-01T00:00:00Z"), repo("arch-new", "2026-06-01T00:00:00Z", true), repo("new", "2026-05-01T00:00:00Z"), repo("arch-old", "2025-01-01T00:00:00Z", true)]);
     expect(out.map((r) => r.name)).toEqual(["new", "old", "arch-new", "arch-old"]);
   });
+  it("puts never-pushed repos after pushed ones", () => {
+    const out = orderRepos([repo("none", null as unknown as string), repo("pushed", "2026-01-01T00:00:00Z")]);
+    expect(out.map((r) => r.name)).toEqual(["pushed", "none"]);
+  });
 });
