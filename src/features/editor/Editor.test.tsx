@@ -8,10 +8,15 @@ import { Editor } from "./Editor";
 import { FileList } from "./FileList";
 import type { EditorStore } from "./store";
 
-const m = vi.hoisted(() => ({ api: vi.fn(), repo: {} as Record<string, unknown>, fitView: vi.fn(), store: null as null | EditorStore }));
+const m = vi.hoisted(() => ({ api: vi.fn(), repo: {} as Record<string, unknown>, fitView: vi.fn(), store: null as null | EditorStore, parserFails: false }));
 vi.mock("@/api/client", async (orig) => ({ ...(await orig<object>()), api: m.api }));
 vi.mock("@/features/repo", () => ({ useRepoParams: () => ({ owner: "acme", repo: "app", base: "/api/r/acme/app" }), useRepo: () => m.repo }));
 vi.mock("@/features/auth/auth", () => ({ useMe: () => ({ data: { login: "bb" } }) }));
+// parserFails: the on-demand schema parser fails to load, so the publish screen must fall back to the cheap checks
+vi.mock("@shared/yaml/validate", async (orig) => {
+  const mod = await orig<typeof import("@shared/yaml/validate")>();
+  return { ...mod, validateWorkflowFull: (...a: Parameters<typeof mod.validateWorkflowFull>) => (m.parserFails ? Promise.reject(new Error("chunk load failed")) : mod.validateWorkflowFull(...a)) };
+});
 vi.mock("@/components/Layout", () => ({ Page: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 // the publish screen has no canvas: capture the workspace store where it is created
 vi.mock("./store", async (orig) => {
@@ -422,6 +427,18 @@ describe("Publish screen", () => {
     show("/acme/app/editor/publish");
     expect(await screen.findByText(".github/workflows/build.yml:4: Unexpected value 'foo'")).toBeTruthy();
     expect(write().disabled).toBe(true);
+  });
+
+  it("falls back to the cheap checks when the schema parser fails to load, still blocking Write", async () => {
+    m.parserFails = true;
+    try {
+      sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: HEAD, texts: { [B]: VALID.replace("    runs-on", "    needs: ghost\n    runs-on") } }));
+      show("/acme/app/editor/publish");
+      expect(await screen.findByText(/needs unknown job ghost/)).toBeTruthy();
+      expect(write().disabled).toBe(true);
+    } finally {
+      m.parserFails = false;
+    }
   });
 
   it("asks to rebase edits restored from an older ci before Write, using the files as they were there", async () => {
