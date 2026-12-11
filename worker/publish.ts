@@ -30,9 +30,10 @@ export async function serverValidate(path: string, text: string): Promise<string
   return i ? `${path}${i.line ? `:${i.line}` : ""}: ${i.message}` : null;
 }
 
-export const prBranchPrefix = (login: string) => `ci-edit/${login}-`;
 /** `ci-edit/<login>-<YYYYMMDDTHHMMSS>` (UTC). */
-export const prBranchName = (login: string, date: Date) => prBranchPrefix(login) + date.toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
+export const prBranchName = (login: string, date: Date) => `ci-edit/${login}-${date.toISOString().replace(/[-:]/g, "").replace(/\..+/, "")}`;
+/** Matches exactly the names `prBranchName` gives `login` (plus the `-2` collision suffix); GitHub logins are [A-Za-z0-9-], no regex escaping needed. */
+export const prBranchRe = (login: string) => new RegExp(`^ci-edit/${login}-\\d{8}T\\d{6}(-2)?$`);
 
 /** Git blob id of UTF-8 text: sha1("blob <byte length>\0" + bytes). */
 export async function blobSha(text: string) {

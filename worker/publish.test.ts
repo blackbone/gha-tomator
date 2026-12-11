@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GhError } from "./gh";
-import { b64, blobSha, buildCiTree, classifyPublishError, type CiTreeRepo, isSamePublish, prBranchName, serverValidate, validatePaths } from "./publish";
+import { b64, blobSha, buildCiTree, classifyPublishError, type CiTreeRepo, isSamePublish, prBranchName, prBranchRe, serverValidate, validatePaths } from "./publish";
 import { PublishBody } from "../shared/schemas";
 
 describe("validatePaths", () => {
@@ -56,6 +56,17 @@ describe("serverValidate", () => {
 describe("prBranchName", () => {
   it("formats ci-edit/<login>-<UTC timestamp>", () => {
     expect(prBranchName("octo-cat", new Date("2026-12-10T09:08:07.654Z"))).toBe("ci-edit/octo-cat-20261210T090807");
+  });
+});
+
+describe("prBranchRe", () => {
+  it("matches only the login's own branch names", () => {
+    const re = prBranchRe("octo");
+    expect(re.test(prBranchName("octo", new Date()))).toBe(true);
+    expect(re.test("ci-edit/octo-20261210T090807-2")).toBe(true);
+    expect(re.test("ci-edit/octo-bar-20261210T090807")).toBe(false);
+    expect(re.test("ci-edit/octo-20261210T090807-3")).toBe(false);
+    expect(re.test("x/ci-edit/octo-20261210T090807")).toBe(false);
   });
 });
 

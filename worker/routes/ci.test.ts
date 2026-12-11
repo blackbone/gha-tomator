@@ -29,8 +29,9 @@ const publish = (mode: "commit" | "pr", files = [{ path: ".github/workflows/a.ym
 const gqlErr = (type: string | undefined, message: string): [number, unknown] => [200, { errors: [{ type, message }] }];
 const commitOk: [number, unknown] = [200, { data: { createCommitOnBranch: { commit: { oid: "c", url: "u" } } } }];
 const ciRef: [number, unknown] = [200, { object: { sha: HEAD } }];
-const isPullList = (c: Call) => c.method === "GET" && c.path.endsWith("/pulls");
-const noPulls: [number, unknown] = [200, []];
+const isPullList = (c: Call) => c.path === "/graphql" && /pullRequests/.test(c.body.query);
+const pulls = (nodes: unknown[]): [number, unknown] => [200, { data: { repository: { pullRequests: { nodes } } } }];
+const noPulls = pulls([]);
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -122,13 +123,12 @@ describe("POST /publish", () => {
   });
 
   describe("PR retry after a lost response", () => {
-    const repo = { id: 1 };
-    const pull = (ref: string, title = "Edit") => ({ number: 9, html_url: "pr9", title, head: { ref, sha: "d".repeat(40), repo }, base: { repo } });
+    const pull = (headRefName: string, title = "Edit", isCrossRepository = false) => ({ number: 9, url: "pr9", title, headRefName, headRefOid: "d".repeat(40), isCrossRepository });
     const prior = async (parent = HEAD, content = WF) => ({ parents: [{ sha: parent }], files: [{ filename: ".github/workflows/a.yml", status: "modified", sha: await blobSha(content) }] });
-    const retry = async (pulls: unknown[], commit: unknown) => {
+    const retry = async (open: unknown[], commit: unknown) => {
       const calls = stub((c) => {
         if (c.path.endsWith("/git/ref/heads/ci")) return ciRef;
-        if (isPullList(c)) return [200, pulls];
+        if (isPullList(c)) return pulls(open);
         if (c.path.includes("/commits/")) return [200, commit];
         if (c.path === "/graphql") return commitOk;
         return [201, { html_url: "new", number: 10 }];
@@ -142,7 +142,7 @@ describe("POST /publish", () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ mode: "pr", url: "pr9", number: 9, branch: "ci-edit/octo-20261210T090807" });
       expect(created).toBe(false);
-      expect(calls.find((c) => isPullList(c))!.path).toBe("/repos/o/r/pulls");
+      expect(calls.find((c) => isPullList(c))!.body.variables).toEqual({ o: "o", r: "r" });
     });
 
     it.each([
@@ -155,9 +155,24 @@ describe("POST /publish", () => {
     });
 
     it("ignores other users' branches and other titles without fetching their commits", async () => {
-      const { calls, created } = await retry([pull("ci-edit/octopus-20261210T090807"), pull("ci-edit/octo-20261210T090807", "Other")], await prior());
+      const { calls, created } = await retry(
+        [pull("ci-edit/octopus-20261210T090807"), pull("ci-edit/octo-bar-20261210T090807"), pull("ci-edit/octo-20261210T090807", "Other")],
+        await prior(),
+      );
       expect(calls.some((c) => c.path.includes("/commits/"))).toBe(false);
       expect(created).toBe(true);
+    });
+
+    it("ignores PRs from forks", async () => {
+      const { calls, created } = await retry([pull("ci-edit/octo-20261210T090807", "Edit", true)], await prior());
+      expect(calls.some((c) => c.path.includes("/commits/"))).toBe(false);
+      expect(created).toBe(true);
+    });
+
+    it("accepts the -2 collision suffix as its own branch", async () => {
+      const { res, created } = await retry([pull("ci-edit/octo-20261210T090807-2")], await prior());
+      expect(await res.json()).toMatchObject({ number: 9, branch: "ci-edit/octo-20261210T090807-2" });
+      expect(created).toBe(false);
     });
   });
 });

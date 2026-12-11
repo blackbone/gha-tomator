@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { HonoEnv } from "../env";
 import { gh, GhError, graphql } from "../gh";
 import { writeLimit } from "../guard";
-import { b64, buildCiTree, CI, classifyPublishError, isSamePublish, prBranchName, prBranchPrefix, type RestCommit, serverValidate, validatePaths } from "../publish";
+import { b64, buildCiTree, CI, classifyPublishError, isSamePublish, prBranchName, prBranchRe, type RestCommit, serverValidate, validatePaths } from "../publish";
 import { PublishBody, type PublishResult } from "../../shared/schemas";
 
 const blobFrag = `... on Blob { oid text isBinary isTruncated byteSize }`;
@@ -27,6 +27,8 @@ async function commit(c: any, o: string, r: string, branch: string, head: string
   );
   return res.createCommitOnBranch.commit as { oid: string; url: string };
 }
+
+type OpenPr = { number: number; url: string; title: string; headRefName: string; headRefOid: string; isCrossRepository: boolean };
 
 export const ci = new Hono<HonoEnv>()
   .get("/ci-tree", async (c) => {
@@ -71,11 +73,16 @@ export const ci = new Hono<HonoEnv>()
       // baseHead doesn't move after a PR, so a retry after a lost response must find the PR it already opened (spec 7.3: safe retries).
       const [title, ...rest] = body.message.split("\n");
       // shortcut: only the newest 100 open PRs to ci are checked, page through them if repos keep more open.
-      const open = await gh<any[]>(c, `/repos/${o}/${r}/pulls?state=open&base=${CI}&per_page=100`);
-      const mine = open.filter((p) => p.head.repo?.id === p.base.repo.id && p.head.ref.startsWith(prBranchPrefix(login)) && p.title.trim() === title!.trim());
+      const d = await graphql<{ repository: { pullRequests: { nodes: OpenPr[] } } }>(
+        c,
+        `query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:OPEN,baseRefName:"${CI}",first:100,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number url title headRefName headRefOid isCrossRepository}}}}`,
+        { o, r },
+      );
+      const re = prBranchRe(login);
+      const mine = d.repository.pullRequests.nodes.filter((p) => !p.isCrossRepository && re.test(p.headRefName) && p.title.trim() === title!.trim());
       for (const p of mine) {
-        if (await isSamePublish(await gh<RestCommit>(c, `/repos/${o}/${r}/commits/${p.head.sha}`), body.baseHead, body.files))
-          return c.json<PublishResult>({ mode: "pr", url: p.html_url, number: p.number, branch: p.head.ref });
+        if (await isSamePublish(await gh<RestCommit>(c, `/repos/${o}/${r}/commits/${p.headRefOid}`), body.baseHead, body.files))
+          return c.json<PublishResult>({ mode: "pr", url: p.url, number: p.number, branch: p.headRefName });
       }
       const createRef = (branch: string) => gh(c, `/repos/${o}/${r}/git/refs`, { method: "POST", body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: body.baseHead }) }).then(() => branch);
       const name = prBranchName(login, new Date());
