@@ -1,5 +1,5 @@
 import type { GhError } from "./gh";
-import type { CiTree } from "../shared/schemas";
+import type { CiTree, PublishBody } from "../shared/schemas";
 import { validateWorkflowFull } from "../shared/yaml/validate";
 
 export const CI = "ci";
@@ -30,8 +30,36 @@ export async function serverValidate(path: string, text: string): Promise<string
   return i ? `${path}${i.line ? `:${i.line}` : ""}: ${i.message}` : null;
 }
 
+export const prBranchPrefix = (login: string) => `ci-edit/${login}-`;
 /** `ci-edit/<login>-<YYYYMMDDTHHMMSS>` (UTC). */
-export const prBranchName = (login: string, date: Date) => `ci-edit/${login}-${date.toISOString().replace(/[-:]/g, "").replace(/\..+/, "")}`;
+export const prBranchName = (login: string, date: Date) => prBranchPrefix(login) + date.toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
+
+/** Git blob id of UTF-8 text: sha1("blob <byte length>\0" + bytes). */
+export async function blobSha(text: string) {
+  const b = new TextEncoder().encode(text);
+  const h = new TextEncoder().encode(`blob ${b.length}\0`);
+  const buf = new Uint8Array(h.length + b.length);
+  buf.set(h);
+  buf.set(b, h.length);
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-1", buf))].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** A REST commit (`GET /repos/:o/:r/commits/:sha`), only the fields `isSamePublish` reads. */
+export type RestCommit = { parents: { sha: string }[]; files?: { filename: string; status: string; sha: string | null }[] };
+
+/** True when `commit` is exactly `files` applied on `baseHead`, i.e. the publish already went through (retry after a lost response). */
+export async function isSamePublish(commit: RestCommit, baseHead: string, files: PublishBody["files"]): Promise<boolean> {
+  if (commit.parents.length !== 1 || commit.parents[0]!.sha !== baseHead || commit.files?.length !== files.length) return false;
+  const byPath = new Map(commit.files.map((f) => [f.filename, f]));
+  const same = await Promise.all(
+    files.map(async (f) => {
+      const g = byPath.get(f.path);
+      if (!g) return false;
+      return f.content === null ? g.status === "removed" : g.status !== "removed" && g.sha === (await blobSha(f.content));
+    }),
+  );
+  return same.every(Boolean);
+}
 
 export type PublishError = "stale" | "protected" | "forbidden" | "other";
 

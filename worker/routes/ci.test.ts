@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { HonoEnv } from "../env";
 import { onGhError } from "../gh";
+import { blobSha } from "../publish";
 import { ci } from "./ci";
 
 const HEAD = "a".repeat(40);
@@ -28,6 +29,8 @@ const publish = (mode: "commit" | "pr", files = [{ path: ".github/workflows/a.ym
 const gqlErr = (type: string | undefined, message: string): [number, unknown] => [200, { errors: [{ type, message }] }];
 const commitOk: [number, unknown] = [200, { data: { createCommitOnBranch: { commit: { oid: "c", url: "u" } } } }];
 const ciRef: [number, unknown] = [200, { object: { sha: HEAD } }];
+const isPullList = (c: Call) => c.method === "GET" && c.path.endsWith("/pulls");
+const noPulls: [number, unknown] = [200, []];
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -73,6 +76,7 @@ describe("POST /publish", () => {
     let refs = 0;
     const calls = stub((c) => {
       if (c.path.endsWith("/git/ref/heads/ci")) return ciRef;
+      if (isPullList(c)) return noPulls;
       if (c.path.endsWith("/git/refs")) return ++refs === 1 ? [422, { message: "Reference already exists" }] : [201, {}];
       if (c.path === "/graphql") return commitOk;
       return [201, { html_url: "pr", number: 7 }];
@@ -84,12 +88,13 @@ describe("POST /publish", () => {
     const body = (await res.json()) as { branch: string; number: number };
     expect(`refs/heads/${body.branch}`).toBe(created[1]);
     expect(body.number).toBe(7);
-    expect(calls.find((c) => c.path.endsWith("/pulls"))!.body).toMatchObject({ head: body.branch, base: "ci", title: "Edit", body: "body" });
+    expect(calls.find((c) => c.method === "POST" && c.path.endsWith("/pulls"))!.body).toMatchObject({ head: body.branch, base: "ci", title: "Edit", body: "body" });
   });
 
   it("PR: deletes the created ref when the commit fails", async () => {
     const calls = stub((c) => {
       if (c.path.endsWith("/git/ref/heads/ci")) return ciRef;
+      if (isPullList(c)) return noPulls;
       if (c.path === "/graphql") return gqlErr(undefined, "Something went wrong");
       return [c.method === "DELETE" ? 204 : 201, {}];
     });
@@ -97,7 +102,7 @@ describe("POST /publish", () => {
     expect(res.status).toBe(422);
     const ref = calls.find((c) => c.path.endsWith("/git/refs"))!.body.ref.replace("refs/heads/", "");
     expect(calls.some((c) => c.method === "DELETE" && c.path.endsWith(`/git/refs/heads/${ref}`))).toBe(true);
-    expect(calls.some((c) => c.path.endsWith("/pulls"))).toBe(false);
+    expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/pulls"))).toBe(false);
   });
 
   it("PR: baseHead not on the ci HEAD → 409 stale, no ref created", async () => {
@@ -110,9 +115,49 @@ describe("POST /publish", () => {
   });
 
   it("PR: a ruleset blocking the ci-edit ref passes through instead of 409 protected", async () => {
-    stub((c) => (c.path.endsWith("/git/ref/heads/ci") ? ciRef : [422, { message: "Repository rule violations found" }]));
+    stub((c) => (c.path.endsWith("/git/ref/heads/ci") ? ciRef : isPullList(c) ? noPulls : [422, { message: "Repository rule violations found" }]));
     const res = await publish("pr");
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ error: "github", message: "Repository rule violations found" });
+  });
+
+  describe("PR retry after a lost response", () => {
+    const repo = { id: 1 };
+    const pull = (ref: string, title = "Edit") => ({ number: 9, html_url: "pr9", title, head: { ref, sha: "d".repeat(40), repo }, base: { repo } });
+    const prior = async (parent = HEAD, content = WF) => ({ parents: [{ sha: parent }], files: [{ filename: ".github/workflows/a.yml", status: "modified", sha: await blobSha(content) }] });
+    const retry = async (pulls: unknown[], commit: unknown) => {
+      const calls = stub((c) => {
+        if (c.path.endsWith("/git/ref/heads/ci")) return ciRef;
+        if (isPullList(c)) return [200, pulls];
+        if (c.path.includes("/commits/")) return [200, commit];
+        if (c.path === "/graphql") return commitOk;
+        return [201, { html_url: "new", number: 10 }];
+      });
+      const res = await publish("pr");
+      return { calls, res, created: calls.some((c) => c.path.endsWith("/git/refs")) };
+    };
+
+    it("returns the PR it already opened instead of a duplicate", async () => {
+      const { res, created, calls } = await retry([pull("ci-edit/octo-20261210T090807")], await prior());
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ mode: "pr", url: "pr9", number: 9, branch: "ci-edit/octo-20261210T090807" });
+      expect(created).toBe(false);
+      expect(calls.find((c) => isPullList(c))!.path).toBe("/repos/o/r/pulls");
+    });
+
+    it.each([
+      ["other content", () => prior(HEAD, WF + "# x\n")],
+      ["other parent", () => prior("e".repeat(40))],
+    ])("opens a new PR when the open one has %s", async (_, commit) => {
+      const { res, created } = await retry([pull("ci-edit/octo-20261210T090807")], await commit());
+      expect(await res.json()).toMatchObject({ number: 10 });
+      expect(created).toBe(true);
+    });
+
+    it("ignores other users' branches and other titles without fetching their commits", async () => {
+      const { calls, created } = await retry([pull("ci-edit/octopus-20261210T090807"), pull("ci-edit/octo-20261210T090807", "Other")], await prior());
+      expect(calls.some((c) => c.path.includes("/commits/"))).toBe(false);
+      expect(created).toBe(true);
+    });
   });
 });

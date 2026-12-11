@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { HonoEnv } from "../env";
 import { gh, GhError, graphql } from "../gh";
 import { writeLimit } from "../guard";
-import { b64, buildCiTree, CI, classifyPublishError, prBranchName, serverValidate, validatePaths } from "../publish";
+import { b64, buildCiTree, CI, classifyPublishError, isSamePublish, prBranchName, prBranchPrefix, type RestCommit, serverValidate, validatePaths } from "../publish";
 import { PublishBody, type PublishResult } from "../../shared/schemas";
 
 const blobFrag = `... on Blob { oid text isBinary isTruncated byteSize }`;
@@ -68,6 +68,15 @@ export const ci = new Hono<HonoEnv>()
       // The PR must be based on `ci` (spec 7.1): a baseHead that is not the current ci HEAD is stale.
       const head = await ciHead();
       if (head !== body.baseHead) return stale(head);
+      // baseHead doesn't move after a PR, so a retry after a lost response must find the PR it already opened (spec 7.3: safe retries).
+      const [title, ...rest] = body.message.split("\n");
+      // shortcut: only the newest 100 open PRs to ci are checked, page through them if repos keep more open.
+      const open = await gh<any[]>(c, `/repos/${o}/${r}/pulls?state=open&base=${CI}&per_page=100`);
+      const mine = open.filter((p) => p.head.repo?.id === p.base.repo.id && p.head.ref.startsWith(prBranchPrefix(login)) && p.title.trim() === title!.trim());
+      for (const p of mine) {
+        if (await isSamePublish(await gh<RestCommit>(c, `/repos/${o}/${r}/commits/${p.head.sha}`), body.baseHead, body.files))
+          return c.json<PublishResult>({ mode: "pr", url: p.html_url, number: p.number, branch: p.head.ref });
+      }
       const createRef = (branch: string) => gh(c, `/repos/${o}/${r}/git/refs`, { method: "POST", body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: body.baseHead }) }).then(() => branch);
       const name = prBranchName(login, new Date());
       // 422 "Reference already exists": two publishes in the same second; retry once with a suffix.
@@ -78,7 +87,6 @@ export const ci = new Hono<HonoEnv>()
         await gh(c, `/repos/${o}/${r}/git/refs/heads/${branch}`, { method: "DELETE" }).catch(() => {}); // best effort: don't leave an empty ci-edit branch
         throw e;
       }
-      const [title, ...rest] = body.message.split("\n");
       const pr = await gh<any>(c, `/repos/${o}/${r}/pulls`, { method: "POST", body: JSON.stringify({ title, body: rest.join("\n").trim() || "Edited in githubkins.", head: branch, base: CI }) });
       return c.json<PublishResult>({ mode: "pr", url: pr.html_url, number: pr.number, branch });
     } catch (e) {
