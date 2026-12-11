@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GhError } from "./gh";
-import { b64, buildCiTree, classifyPublishError, type CiTreeRepo, prBranchName, serverValidate, validatePaths } from "./publish";
+import { b64, blobSha, buildCiTree, classifyPublishError, type CiTreeRepo, isSamePublish, prBranchName, prBranchRe, serverValidate, validatePaths } from "./publish";
 import { PublishBody } from "../shared/schemas";
 
 describe("validatePaths", () => {
@@ -56,6 +56,46 @@ describe("serverValidate", () => {
 describe("prBranchName", () => {
   it("formats ci-edit/<login>-<UTC timestamp>", () => {
     expect(prBranchName("octo-cat", new Date("2026-12-10T09:08:07.654Z"))).toBe("ci-edit/octo-cat-20261210T090807");
+  });
+});
+
+describe("prBranchRe", () => {
+  it("matches only the login's own branch names", () => {
+    const re = prBranchRe("octo");
+    expect(re.test(prBranchName("octo", new Date()))).toBe(true);
+    expect(re.test("ci-edit/octo-20261210T090807-2")).toBe(true);
+    expect(re.test("ci-edit/octo-bar-20261210T090807")).toBe(false);
+    expect(re.test("ci-edit/octo-20261210T090807-3")).toBe(false);
+    expect(re.test("x/ci-edit/octo-20261210T090807")).toBe(false);
+  });
+});
+
+describe("blobSha", () => {
+  it("matches git hash-object", async () => {
+    expect(await blobSha("")).toBe("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    expect(await blobSha("hello\n")).toBe("ce013625030ba8dba906f756967f9e9ca394464a");
+  });
+});
+
+describe("isSamePublish", () => {
+  const H = "a".repeat(40);
+  const files = [
+    { path: ".github/workflows/a.yml", content: "hello\n" },
+    { path: ".github/workflows/b.yml", content: null },
+  ];
+  const commit = (over: Partial<{ parent: string; a: string; bStatus: string; extra: boolean }> = {}) => ({
+    parents: [{ sha: over.parent ?? H }],
+    files: [
+      { filename: ".github/workflows/a.yml", status: "modified", sha: over.a ?? "ce013625030ba8dba906f756967f9e9ca394464a" },
+      { filename: ".github/workflows/b.yml", status: over.bStatus ?? "removed", sha: null },
+      ...(over.extra ? [{ filename: ".github/ci-graph.json", status: "added", sha: "0" }] : []),
+    ],
+  });
+  it("accepts the same files on the same base", async () => {
+    expect(await isSamePublish(commit(), H, files)).toBe(true);
+  });
+  it.each([[{ parent: "b".repeat(40) }], [{ a: "0".repeat(40) }], [{ bStatus: "modified" }], [{ extra: true }]])("rejects %j", async (over) => {
+    expect(await isSamePublish(commit(over), H, files)).toBe(false);
   });
 });
 
