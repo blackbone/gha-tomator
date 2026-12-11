@@ -111,6 +111,14 @@ describe("Editor", () => {
     expect(screen.queryByText("+ Job")).toBeNull();
   });
 
+  it("lists the skipped files the tree could not load", async () => {
+    m.api.mockResolvedValue({ ...tree(), skipped: ["ci:.github/workflows/big.yml", "master:.github/workflows/bin.yml"] });
+    show();
+    expect(await screen.findByText(/Not shown: 2 files/)).toBeTruthy();
+    expect(screen.getByText("ci:.github/workflows/big.yml")).toBeTruthy();
+    expect(screen.getByText("master:.github/workflows/bin.yml")).toBeTruthy();
+  });
+
   it("disables Publish when clean and shows the ci HEAD", async () => {
     show();
     expect(await screen.findByText("ci @ c1a07e4")).toBeTruthy();
@@ -118,6 +126,7 @@ describe("Editor", () => {
     expect(screen.getByText("+ Job")).toBeTruthy();
     expect((screen.getByText("Publish…") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText(/Write access required/)).toBeNull();
+    expect(screen.queryByText(/Not shown/)).toBeNull();
   });
 
   it("counts restored edits, marks the file and publishes the changed files", async () => {
