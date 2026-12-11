@@ -432,9 +432,10 @@ describe("Publish screen", () => {
   it("falls back to the cheap checks when the schema parser fails to load, still blocking Write", async () => {
     m.parserFails = true;
     try {
-      sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: HEAD, texts: { [B]: VALID.replace("    runs-on", "    needs: ghost\n    runs-on") } }));
+      // only the cheap check words a missing runs-on this way (the schema says "Required property is missing"), so this proves the fallback ran
+      sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: HEAD, texts: { [B]: VALID.replace("    runs-on: ubuntu-latest\n", "") } }));
       show("/acme/app/editor/publish");
-      expect(await screen.findByText(/needs unknown job ghost/)).toBeTruthy();
+      expect(await screen.findByText(/job lint: needs runs-on or uses/)).toBeTruthy();
       expect(write().disabled).toBe(true);
     } finally {
       m.parserFails = false;
