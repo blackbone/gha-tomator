@@ -1,12 +1,11 @@
 import { expect, test as setup } from "@playwright/test";
 import { configured, notConfigured, stateOf, totp, users, type User } from "./support";
 
-// Real sign-in through GitHub (password + TOTP, as CI has no recognised device), then the session cookie is reused per user.
+// Real sign-in through GitHub (password + TOTP: without 2FA GitHub asks a new device for an emailed code), then the session cookie is reused per user.
 for (const u of Object.keys(users) as User[]) {
   setup(`sign in as user ${u}`, async ({ page }) => {
     setup.skip(!configured, notConfigured);
     const { login, password, totp: secret } = users[u];
-    if (setup.info().retry) await page.waitForTimeout(30_000 - (Date.now() % 30_000)); // GitHub refuses a TOTP code used twice
     await page.goto("/auth/login?back=%2Frepos");
     await page.locator("#login_field").fill(login!);
     await page.locator("#password").fill(password!);
