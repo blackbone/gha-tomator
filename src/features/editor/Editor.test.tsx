@@ -417,6 +417,13 @@ describe("Publish screen", () => {
     expect(await screen.findByText(/Push permission on acme\/app required/)).toBeTruthy();
   });
 
+  it("blocks Write on a workflow schema error the cheap checks miss, with its line", async () => {
+    sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: HEAD, texts: { [B]: VALID.replace("    runs-on", "    foo: 1\n    runs-on") } }));
+    show("/acme/app/editor/publish");
+    expect(await screen.findByText(".github/workflows/build.yml:4: Unexpected value 'foo'")).toBeTruthy();
+    expect(write().disabled).toBe(true);
+  });
+
   it("asks to rebase edits restored from an older ci before Write, using the files as they were there", async () => {
     const OLD = "a".repeat(40);
     sessionStorage.setItem("gk:editor:acme/app", JSON.stringify({ baseHead: OLD, texts: { [B]: EDITED } }));
