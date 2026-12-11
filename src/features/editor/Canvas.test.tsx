@@ -33,9 +33,7 @@ vi.mock("@xyflow/react", async (orig) => ({
 
 const BUILD = "on: workflow_call\njobs:\n  lint:\n    runs-on: ubuntu-latest\n  test:\n    needs: lint\n    runs-on: ubuntu-latest\n";
 const B = "ci:.github/workflows/build.yml";
-// main added `CiTree.skipped`; spread so the fixture typechecks both before and after rebasing onto it
-const SKIPPED = { skipped: [] as string[] };
-const tree: CiTree = { ...SKIPPED, baseHead: "a".repeat(40), defaultBranch: "master", layout: null, files: [{ branch: "ci", path: ".github/workflows/build.yml", text: BUILD, oid: "1" }] };
+const tree: CiTree = { skipped: [], baseHead: "a".repeat(40), defaultBranch: "master", layout: null, files: [{ branch: "ci", path: ".github/workflows/build.yml", text: BUILD, oid: "1" }] };
 const node = (id: string) => flow.props.nodes.find((n) => n.id === id)!;
 
 let store: EditorStore;

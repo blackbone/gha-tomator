@@ -35,9 +35,7 @@ const files = [
   { branch: "release", path: ".github/workflows/main.yml", text: "on: push\njobs: {}\n", oid: "4" },
 ];
 const HEAD = "c1a07e4".padEnd(40, "0");
-// main added `CiTree.skipped`; spread so the fixture typechecks both before and after rebasing onto it
-const SKIPPED = { skipped: [] as string[] };
-const tree = (baseHead: string | null = HEAD): CiTree => ({ ...SKIPPED, baseHead, defaultBranch: "master", layout: null, files });
+const tree = (baseHead: string | null = HEAD): CiTree => ({ skipped: [], baseHead, defaultBranch: "master", layout: null, files });
 const writable = { isPending: false, isError: false, data: { permissions: { push: true } } };
 
 function show(path = "/acme/app/editor") {
@@ -116,6 +114,14 @@ describe("Editor", () => {
     expect(screen.queryByText("+ Job")).toBeNull();
   });
 
+  it("lists the skipped files the tree could not load", async () => {
+    m.api.mockResolvedValue({ ...tree(), skipped: ["ci:.github/workflows/big.yml", "master:.github/workflows/bin.yml"] });
+    show();
+    expect(await screen.findByText(/Could not load 2 files/)).toBeTruthy();
+    expect(screen.getByText("ci:.github/workflows/big.yml")).toBeTruthy();
+    expect(screen.getByText("master:.github/workflows/bin.yml")).toBeTruthy();
+  });
+
   it("disables Publish when clean and shows the ci HEAD", async () => {
     show();
     expect(await screen.findByText("ci @ c1a07e4")).toBeTruthy();
@@ -123,6 +129,7 @@ describe("Editor", () => {
     expect(screen.getByText("+ Job")).toBeTruthy();
     expect((screen.getByText("Publish…") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText(/Write access required/)).toBeNull();
+    expect(screen.queryByText(/Could not load/)).toBeNull();
   });
 
   it("counts restored edits, marks the file and publishes the changed files", async () => {

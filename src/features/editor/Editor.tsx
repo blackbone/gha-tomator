@@ -73,6 +73,14 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
           <Alert kind="warn">Write access required: you can view the graph, but editing needs push permission on {owner}/{repo}.</Alert>
         </div>
       )}
+      {!!tree.skipped.length && (
+        <div className="px-4 pt-3">
+          <Alert kind="warn">
+            Could not load {plural(tree.skipped.length, "file")} (binary, truncated or over 1 MB):{" "}
+            {tree.skipped.map((s, i) => <span key={s}>{i ? ", " : ""}<span className="mono">{s}</span></span>)}
+          </Alert>
+        </div>
+      )}
       <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={() => navigate("publish")} view={view} onView={setView} />
       <div className="flex-1 min-h-[480px] grid grid-cols-1 md:grid-cols-[220px_1fr] xl:grid-cols-[220px_1fr_280px]">
         <aside className="hidden md:block border-r border-border-soft bg-bg-inset overflow-y-auto">
