@@ -14,7 +14,7 @@ pnpm exec playwright install chromium   # once
 pnpm e2e                  # builds, serves on :4173, runs e2e/; BASE_URL=<url> pnpm e2e targets a deployed Worker
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same suite against the repository variable `PREVIEW_URL` (`https://githubkins-preview.<your-subdomain>.workers.dev`); without it, it serves the commit's own build. The signed-in acceptance scenarios need a test org and two test users: see [e2e/README.md](e2e/README.md).
+CI (`.github/workflows/ci.yml`) runs the same suite against the repository variable `PREVIEW_URL` (`https://githubkins-preview.<your-subdomain>.workers.dev`); without it, it serves the commit's own build. The signed-in acceptance scenarios need a test org and two test users, so they run only locally and are skipped in CI: see [e2e/README.md](e2e/README.md).
 
 Fill `.dev.vars` with the client ID and client secret of your **dev** GitHub App (see below), and set `GITHUB_APP_SLUG` to its slug. `.dev.vars` is gitignored and overrides `vars` from `wrangler.jsonc`.
 

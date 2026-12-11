@@ -35,14 +35,6 @@ jobs:
       - run: pnpm i --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
-      # Without PREVIEW_URL the acceptance suite signs in against this build: give it the preview App (e2e/README.md).
-      - if: ${{ !vars.PREVIEW_URL }}
-        env:
-          CLIENT_ID: ${{ secrets.E2E_GITHUB_CLIENT_ID }}
-          CLIENT_SECRET: ${{ secrets.E2E_GITHUB_CLIENT_SECRET }}
-        run: |
-          [ -n "$CLIENT_ID" ] || exit 0
-          printf 'GITHUB_CLIENT_ID=%s\nGITHUB_CLIENT_SECRET=%s\nSESSION_KEY=%s\n' "$CLIENT_ID" "$CLIENT_SECRET" "$(openssl rand -base64 32)" > .dev.vars
       - run: pnpm build
       - id: playwright
         run: echo "version=$(pnpm exec playwright --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
@@ -60,14 +52,6 @@ jobs:
           # shortcut: the preview Worker serves whichever branch it is linked to, not necessarily this commit; wait for its Workers Build once the suite covers branch-specific behaviour.
           # Unset repo variable PREVIEW_URL → Playwright serves the build from the step above.
           BASE_URL: ${{ vars.PREVIEW_URL }}
-          # Acceptance E1–E8 (e2e/README.md); skipped while unset, e.g. on fork PRs.
-          E2E_ORG: ${{ vars.E2E_ORG }}
-          E2E_USER_A: ${{ vars.E2E_USER_A }}
-          E2E_PASSWORD_A: ${{ secrets.E2E_PASSWORD_A }}
-          E2E_TOTP_A: ${{ secrets.E2E_TOTP_A }}
-          E2E_USER_B: ${{ vars.E2E_USER_B }}
-          E2E_PASSWORD_B: ${{ secrets.E2E_PASSWORD_B }}
-          E2E_TOTP_B: ${{ secrets.E2E_TOTP_B }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

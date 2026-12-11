@@ -9,21 +9,22 @@
 
 ## Variables
 
-| Name | CI kind | Value |
-|---|---|---|
-| `E2E_ORG` | variable | test org login |
-| `E2E_USER_A`, `E2E_USER_B` | variable | test user logins |
-| `E2E_PASSWORD_A`, `E2E_PASSWORD_B` | secret | their passwords |
-| `E2E_TOTP_A`, `E2E_TOTP_B` | secret | base32 secret of their authenticator-app 2FA (the "setup key" shown when enabling 2FA) |
-| `E2E_GITHUB_CLIENT_ID`, `E2E_GITHUB_CLIENT_SECRET` | secret | preview App credentials; CI uses them only when `PREVIEW_URL` is unset, to run its own build on `http://localhost:4173` |
+Not set in CI, so the acceptance suite is skipped there; export them to run it locally.
 
-Locally, export the same names (put the App credentials in `.dev.vars`) and run `pnpm e2e`, or `BASE_URL=<preview url> pnpm e2e`.
+| Name | Value |
+|---|---|
+| `E2E_ORG` | test org login |
+| `E2E_USER_A`, `E2E_USER_B` | test user logins |
+| `E2E_PASSWORD_A`, `E2E_PASSWORD_B` | their passwords |
+| `E2E_TOTP_A`, `E2E_TOTP_B` | base32 secret of their authenticator-app 2FA (the "setup key" shown when enabling 2FA) |
+
+Run `BASE_URL=<preview url> pnpm e2e`, or `pnpm e2e` with the preview App's credentials in `.dev.vars` and `http://localhost:4173/auth/callback` among its callback URLs. Runs against one test org must not overlap: E5 checks that B's commit is the `ci` HEAD, and a user's TOTP code can't be used twice.
 
 ## Test org
 
-1. Two dedicated GitHub users, A and B, each with authenticator-app 2FA as the preferred method (without 2FA GitHub asks CI for an emailed device code). Neither is an org owner.
+1. Two dedicated GitHub users, A and B, each with authenticator-app 2FA as the preferred method (without 2FA GitHub asks for an emailed device code). Neither is an org owner.
 2. An org with base permission "No permission", A and B as members.
-3. The preview GitHub App installed on the org for all repositories. If CI runs its own build, add `http://localhost:4173/auth/callback` to the App's callback URLs.
+3. The preview GitHub App installed on the org for all repositories.
 4. Private repos, each with default branch `master` and an orphan branch `ci` as in [docs/spec.md §3–4](../docs/spec.md):
 
 | Repo | A | B | Used by |

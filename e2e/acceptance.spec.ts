@@ -20,7 +20,11 @@ const runId = async (page: Page) => {
   return Number(page.url().split("/").pop());
 };
 
-const ciTree = async (page: Page, repo: string) => (await page.request.get(api(repo, "/ci-tree"))).json() as Promise<{ baseHead: string; files: { branch: string; path: string; text: string }[] }>;
+async function ciTree(page: Page, repo: string) {
+  const res = await page.request.get(api(repo, "/ci-tree"));
+  await expect(res).toBeOK();
+  return res.json() as Promise<{ baseHead: string; files: { branch: string; path: string; text: string }[] }>;
+}
 
 async function openEditor(page: Page, repo: string) {
   await page.goto(`/${org}/${repo}/editor`);
@@ -89,16 +93,21 @@ test.describe("writer a on the shared repo", () => {
     test.setTimeout(120_000);
     await openEditor(page, repos.shared);
 
-    const b = await browser.newContext({ storageState: stateOf("b") });
     const stamp = `e2e ${Date.now()}`;
-    const bWrite = await post(b.request, baseURL!, api(repos.shared, "/publish"), {
-      files: [{ path: ".github/workflows/e2e-stamp.yml", content: `# ${stamp}\non: workflow_call\njobs:\n  noop:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n` }],
-      baseHead: (await ciTree(page, repos.shared)).baseHead,
-      mode: "commit",
-      message: `e2e: B moves ci (${stamp})`,
-    });
-    expect(bWrite.status()).toBe(200);
-    const { oid } = await bWrite.json();
+    const b = await browser.newContext({ storageState: stateOf("b") });
+    let oid: string;
+    try {
+      const bWrite = await post(b.request, baseURL!, api(repos.shared, "/publish"), {
+        files: [{ path: ".github/workflows/e2e-stamp.yml", content: `# ${stamp}\non: workflow_call\njobs:\n  noop:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n` }],
+        baseHead: (await ciTree(page, repos.shared)).baseHead,
+        mode: "commit",
+        message: `e2e: B moves ci (${stamp})`,
+      });
+      expect(bWrite.status()).toBe(200);
+      ({ oid } = await bWrite.json());
+    } finally {
+      await b.close();
+    }
 
     await page.getByRole("tab", { name: "YAML" }).click();
     await page.getByTitle(BUILD, { exact: true }).click();
@@ -115,7 +124,6 @@ test.describe("writer a on the shared repo", () => {
     const after = await ciTree(page, repos.shared);
     expect(after.baseHead).toBe(oid);
     expect(after.files.find((f) => f.path === ".github/workflows/e2e-stamp.yml")?.text).toContain(stamp);
-    await b.close();
   });
 
   test("E6: without edits there is nothing to publish", async ({ page }) => {
