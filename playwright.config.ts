@@ -9,7 +9,14 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? [["github"], ["list"]] : "list",
   use: { baseURL, trace: "on-first-retry" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  testMatch: /.*\.spec\.ts/,
+  projects: [
+    // No traces where they would hold a password, TOTP or session cookie: CI uploads test-results on failure.
+    { name: "setup", testMatch: /auth\.setup\.ts/, use: { trace: "off" } },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: /acceptance\.spec\.ts/ },
+    // Signed-in scenarios against the test org (e2e/README.md); skipped while its secrets are unset.
+    { name: "acceptance", testMatch: /acceptance\.spec\.ts/, use: { ...devices["Desktop Chrome"], trace: "off", screenshot: "only-on-failure" }, dependencies: ["setup"] },
+  ],
   // CI builds in the step before, so only serve there.
   webServer: process.env.BASE_URL ? undefined : { command: `${process.env.CI ? "" : "pnpm build && "}pnpm preview --port 4173 --strictPort`, url: baseURL, reuseExistingServer: !process.env.CI, timeout: 180_000 },
 });

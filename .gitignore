@@ -7,3 +7,4 @@ dist
 worker-configuration.d.ts
 test-results
 playwright-report
+e2e/.auth
