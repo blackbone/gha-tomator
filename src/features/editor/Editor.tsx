@@ -76,7 +76,7 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
       {!!tree.skipped.length && (
         <div className="px-4 pt-3">
           <Alert kind="warn">
-            Not shown: {plural(tree.skipped.length, "file")} binary, truncated or over 1 MB:{" "}
+            Could not load {plural(tree.skipped.length, "file")} (binary, truncated or over 1 MB):{" "}
             {tree.skipped.map((s, i) => <span key={s}>{i ? ", " : ""}<span className="mono">{s}</span></span>)}
           </Alert>
         </div>
