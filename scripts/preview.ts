@@ -8,3 +8,14 @@ export async function confirmedPreview(url: string | undefined, sha: string, get
     return undefined;
   }
 }
+
+/** Vite plugin writing `sha` to the client build's /version.txt, which `confirmedPreview` reads; no SHA, no file. Typed structurally so the app tsconfig needn't load vite's Node types. */
+export function versionPlugin(sha: string | undefined) {
+  return {
+    name: "version",
+    applyToEnvironment: (env: { name: string }) => env.name === "client",
+    generateBundle(this: { emitFile(file: { type: "asset"; fileName: string; source: string }): string }) {
+      if (sha) this.emitFile({ type: "asset", fileName: "version.txt", source: sha });
+    },
+  };
+}

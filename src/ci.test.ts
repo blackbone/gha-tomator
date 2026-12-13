@@ -3,9 +3,9 @@ import { parse, parseAllDocuments } from "yaml";
 import ci from "../.github/workflows/ci.yml?raw";
 import pkg from "../package.json";
 import lock from "../pnpm-lock.yaml?raw";
-import { confirmedPreview } from "../scripts/preview";
+import { confirmedPreview, versionPlugin } from "../scripts/preview";
 
-type Step = { id?: string; if?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
+type Step = { id?: string; if?: string; "continue-on-error"?: boolean; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
 const wf = parse(ci) as {
   on: Record<string, unknown>;
   permissions: Record<string, string>;
@@ -59,11 +59,11 @@ describe("CI workflow", () => {
     expect(ci).not.toMatch(/secrets\.|deploy/i);
   });
 
-  it("proves the checked-out commit with its own build, not the preview", () => {
+  it("proves the checked-out commit with its own build; a preview failure never fails it", () => {
     const [own, viaPreview] = steps.filter((s) => s.run === "pnpm e2e");
     expect(own).toEqual({ run: "pnpm e2e" });
     expect(steps.indexOf(own!)).toBeLessThan(steps.findIndex((s) => s.uses?.startsWith("actions/upload-artifact@")));
-    expect(viaPreview).toEqual({ if: "steps.preview.outputs.url", run: "pnpm e2e", env: { BASE_URL: "${{ steps.preview.outputs.url }}" } });
+    expect(viaPreview).toEqual({ if: "steps.preview.outputs.url", "continue-on-error": true, run: "pnpm e2e", env: { BASE_URL: "${{ steps.preview.outputs.url }}" } });
   });
 
   it("expects the preview at the PR head, not the merge SHA it checks out", () => {
@@ -109,5 +109,25 @@ describe("confirmedPreview", () => {
 
   it("treats an unreachable preview as unconfirmed", async () => {
     expect(await confirmedPreview(url, head, vi.fn<typeof fetch>(async () => Promise.reject(new TypeError("fetch failed"))))).toBeUndefined();
+  });
+});
+
+describe("versionPlugin", () => {
+  const emitted = (sha: string | undefined) => {
+    const emitFile = vi.fn(() => "");
+    versionPlugin(sha).generateBundle.call({ emitFile });
+    return emitFile.mock.calls;
+  };
+
+  it("writes the SHA to /version.txt, and nothing without one", () => {
+    expect(emitted("a".repeat(64))).toEqual([[{ type: "asset", fileName: "version.txt", source: "a".repeat(64) }]]);
+    expect(emitted(undefined)).toEqual([]);
+    expect(emitted("")).toEqual([]);
+  });
+
+  it("applies only to the client build", () => {
+    const { applyToEnvironment } = versionPlugin("x");
+    expect(applyToEnvironment({ name: "client" })).toBe(true);
+    expect(applyToEnvironment({ name: "githubkins" })).toBe(false);
   });
 });

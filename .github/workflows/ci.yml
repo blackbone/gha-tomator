@@ -56,7 +56,9 @@ jobs:
         env:
           PREVIEW_URL: ${{ vars.PREVIEW_URL }}
           PREVIEW_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      # A preview failure is reported but never fails the required result above.
       - if: steps.preview.outputs.url
+        continue-on-error: true
         run: pnpm e2e
         env:
           BASE_URL: ${{ steps.preview.outputs.url }}
