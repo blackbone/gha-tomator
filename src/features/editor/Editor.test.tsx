@@ -100,6 +100,24 @@ describe("Editor", () => {
     expect(screen.queryByRole("region", { name: "Issues" })).toBeNull();
   });
 
+  it("follows the ARIA tabs pattern: roving tabindex, arrow keys, labelled tabpanel", async () => {
+    show();
+    const graph = await screen.findByRole("tab", { name: "Graph" });
+    const yaml = screen.getByRole("tab", { name: "YAML" });
+    const panel = screen.getByRole("tabpanel");
+    expect([graph.tabIndex, yaml.tabIndex]).toEqual([0, -1]);
+    expect(yaml.getAttribute("aria-controls")).toBe(panel.id);
+    expect(panel.getAttribute("aria-labelledby")).toBe(graph.id);
+    fireEvent.keyDown(graph, { key: "ArrowRight" });
+    expect(yaml.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(yaml);
+    expect([graph.tabIndex, yaml.tabIndex]).toEqual([-1, 0]);
+    expect(panel.getAttribute("aria-labelledby")).toBe(yaml.id);
+    fireEvent.keyDown(yaml, { key: "ArrowRight" });
+    expect(graph.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(graph);
+  });
+
   it("keeps the workspace when a repo refetch fails but cached data exists", async () => {
     m.repo = { ...writable, isError: true, error: new Error("boom") };
     show();
