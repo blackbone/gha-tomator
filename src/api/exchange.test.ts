@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import app from "./index";
-import { seal } from "./session";
-import type { Env } from "./env";
-import { api, resetEtags } from "../src/api/client";
-import type { RunDetail } from "../src/api/types";
+import { api, resetEtags } from "./client";
+import type { RunDetail } from "./types";
+
+// The Worker needs the Workers type lib, which cannot share this DOM program: load it untyped (its own program checks it).
+const WORKER = "../../worker/";
+const { default: app } = await import(/* @vite-ignore */ `${WORKER}index`);
+const { seal } = await import(/* @vite-ignore */ `${WORKER}session`);
 
 // One exchange end to end: the SPA's api() → the Worker app → a fake GitHub that honours If-None-Match.
-const env = { SESSION_KEY: btoa(String.fromCharCode(...new Uint8Array(32))) } as unknown as Env;
+const env = { SESSION_KEY: btoa(String.fromCharCode(...new Uint8Array(32))) };
 const GH = "https://api.github.com/repos/octo/repo/actions/runs/9";
 const PATH = "/api/r/octo/repo/runs/9";
 

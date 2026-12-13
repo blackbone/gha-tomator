@@ -215,6 +215,19 @@ describe("GET /runs/:id/result", () => {
     expect(calls[1]!.url).toBe(`${API}/repos/octo/repo/actions/artifacts/3/zip`);
   });
 
+  it("with since, ignores result artifacts of earlier attempts", async () => {
+    const arts = [{ id: 2, name: "result", expired: false, created_at: "2026-12-13T01:30:00Z" }, { id: 3, name: "result", expired: false, created_at: "2026-12-13T02:30:00Z" }];
+    const calls = mock(zipSync({ "result.json": strToU8('{"attempt":2}') }), { [ARTS]: () => Response.json({ artifacts: arts }) });
+    expect(await (await get("/api/r/octo/repo/runs/9/result?since=2026-12-13T02:00:00Z")).json()).toEqual({ result: { attempt: 2 } });
+    expect(calls[1]!.url).toBe(`${API}/repos/octo/repo/actions/artifacts/3/zip`);
+  });
+
+  it("with since, answers null when the attempt uploaded no result (an earlier attempt did)", async () => {
+    const calls = mock(new Uint8Array(), { [ARTS]: () => Response.json({ artifacts: [{ id: 2, name: "result", expired: false, created_at: "2026-12-13T01:30:00Z" }] }) });
+    expect(await (await get("/api/r/octo/repo/runs/9/result?since=2026-12-13T02:00:00Z")).json()).toEqual({ result: null });
+    expect(calls).toHaveLength(1);
+  });
+
   it("rejects result.json over 64 KB", async () => {
     mock(zipSync({ "result.json": strToU8(JSON.stringify({ s: "x".repeat(65_536) })) }));
     expect(await result()).toEqual({ result: null, error: "result.json missing or > 64 KB" });

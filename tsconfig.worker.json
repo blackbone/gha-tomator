@@ -1,3 +1,1 @@
-{ "extends": "./tsconfig.base.json", "compilerOptions": { "tsBuildInfoFile": "./node_modules/.tmp/worker.tsbuildinfo", "lib": ["ES2023"], "types": ["@cloudflare/workers-types"] }, "include": ["worker", "shared"],
-  // Runs the SPA client (DOM lib) against the Worker: the DOM and Workers type libs cannot share one program.
-  "exclude": ["worker/exchange.test.ts"] }
+{ "extends": "./tsconfig.base.json", "compilerOptions": { "tsBuildInfoFile": "./node_modules/.tmp/worker.tsbuildinfo", "lib": ["ES2023"], "types": ["@cloudflare/workers-types"] }, "include": ["worker", "shared"] }

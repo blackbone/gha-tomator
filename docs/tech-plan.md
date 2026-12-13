@@ -87,7 +87,7 @@ All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:o
 | `GET /api/r/:o/:r/commit/:ref` | `GET /repos/{o}/{r}/commits/{ref}` | ref → SHA |
 | `GET /api/r/:o/:r/runs?head_sha=&workflow=&branch=` | `GET /repos/{o}/{r}/actions/runs` | ETag |
 | `GET /api/r/:o/:r/runs/:id` | `.../actions/runs/{id}` + `/jobs` + `/artifacts` | one response, ETag per part |
-| `GET /api/r/:o/:r/runs/:id/result` | `.../runs/{id}/artifacts?name=result` → `.../artifacts/{aid}/zip` (redirect) | Worker unzips (fflate), returns `result.json` (≤ 64 KB). Cache-able per run once completed, still `private`. |
+| `GET /api/r/:o/:r/runs/:id/result?since=` | `.../runs/{id}/artifacts?name=result` → `.../artifacts/{aid}/zip` (redirect) | Worker unzips (fflate), returns `result.json` (≤ 64 KB). Cache-able per run once completed, still `private`. |
 | `GET /api/r/:o/:r/last-run` | `.../actions/runs?per_page=1` | for the repo list, called only for visible rows |
 | `GET /api/r/:o/:r/workflows` | `.../actions/workflows` | |
 | `GET /api/r/:o/:r/file?ref=&path=` | `GET /repos/{o}/{r}/contents/{path}?ref=` | raw text + blob SHA |
@@ -99,7 +99,7 @@ ETag: the client keeps ETags per request path, with the body they belong to, in 
 
 Run cache (keys in `src/api/types.ts`, `runKeys`):
 - `GET /runs/:id` carries a composite ETag: one upstream ETag per part (run, jobs, artifacts). All parts 304 → 304. Otherwise the Worker refetches the parts that answered 304 and returns a full `RunDetail`, unless the request has `X-Gk-Patch: 1` next to `If-None-Match`: then it returns a `RunDetailPatch` without the unchanged parts, and the client merges it over the body it holds for that ETag. The client sends the header only when it holds that body.
-- The build result belongs to one attempt: the query key is `owner/repo/id/run_attempt`, and the Worker returns `result.json` from the newest non-expired `result` artifact of the run. A re-run (same `id`, higher `run_attempt`) never shows the previous attempt's result.
+- Results and artifacts belong to one attempt. GitHub lists the artifacts of every attempt of a run; one belongs to the current attempt when it was created at or after `run.run_started_at` (GitHub resets it on a re-run). The card lists only those artifacts. The result query is keyed by `owner/repo/id/run_attempt` and runs only when such a live `result` artifact is listed (or the list is full at 100). It sends `?since=<run_started_at>`, and the Worker returns `result.json` from the newest non-expired `result` artifact created at or after `since` (without `since`: of the whole run). A re-run (same `id`, higher `run_attempt`) never shows the previous attempt's result or artifacts, also when it uploads none.
 - The cache is per tab and in memory only: nothing is persisted or shared, and it is dropped when the session ends (401 or sign-out).
 
 ## 5. Sign-in and session

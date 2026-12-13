@@ -67,8 +67,7 @@ export async function passthrough(c: C, path: string, pick?: (j: any) => unknown
   return c.json(withSsoPartial(pick ? pick(j) : j, r.headers.get("x-github-sso")), 200, r.headers.get("etag") ? { ETag: r.headers.get("etag")! } : {});
 }
 
-type Parts<T extends unknown[]> = { data: T; etag?: string };
-/** Like `Parts`, with `undefined` for every part GitHub answered 304 to: unchanged since the client's ETag. */
+/** The parts' bodies, with `undefined` for every part GitHub answered 304 to in patch mode: unchanged since the client's ETag. */
 type Patch<T extends unknown[]> = { data: { [K in keyof T]: T[K] | undefined }; etag?: string };
 
 /**
@@ -77,8 +76,6 @@ type Patch<T extends unknown[]> = { data: { [K in keyof T]: T[K] | undefined }; 
  * With `patch` the 304 parts are not refetched but left `undefined` (the client holds them), which saves a counted
  * GET per unchanged part; the composite then keeps their previous upstream ETags.
  */
-export async function ghParts<T extends unknown[]>(c: C, paths: { [K in keyof T]: string }, patch?: false): Promise<Parts<T> | null>;
-export async function ghParts<T extends unknown[]>(c: C, paths: { [K in keyof T]: string }, patch: boolean): Promise<Patch<T> | null>;
 export async function ghParts<T extends unknown[]>(c: C, paths: { [K in keyof T]: string }, patch = false): Promise<Patch<T> | null> {
   const prev = decodeEtag(c.req.header("if-none-match"), paths.length);
   let rs = await Promise.all(paths.map((p, i) => ghFetch(c, p, { etag: prev?.[i] })));

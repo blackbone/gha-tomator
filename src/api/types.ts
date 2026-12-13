@@ -19,8 +19,9 @@ export type Workflow = { id: number; name: string; path: string; state: string; 
 
 /**
  * Cache keys for one run (tech-plan §4, §7). GitHub keeps `id` across re-runs and bumps `run_attempt`,
- * so anything that belongs to one attempt (result.json, artifacts) is keyed by owner/repo/id/attempt:
- * completed → queued → completed never shows the previous attempt's result. Keys live only in the
+ * so the result query is keyed by owner/repo/id/attempt. Artifacts come with the run (all attempts' artifacts in one
+ * list) and are narrowed to the current attempt with `ofAttempt`: completed → queued → completed never shows the
+ * previous attempt's result or artifacts. Keys live only in the
  * per-tab TanStack cache (no shared or persisted cache); the ETag store in client.ts is keyed by request path.
  */
 export const runKeys = {
@@ -29,6 +30,12 @@ export const runKeys = {
   /** result.json of one attempt; fetched once after that attempt completes. */
   result: (owner: string, repo: string, id: number | string, attempt: number) => ["run-result", owner, repo, String(id), attempt] as const,
 };
+
+/**
+ * Whether an artifact belongs to the run's current attempt: GitHub resets `run_started_at` on a re-run, and every
+ * artifact of the attempt is created after it. Unparsable times count as "not of this attempt".
+ */
+export const ofAttempt = (a: Pick<Artifact, "created_at">, runStartedAt: string) => Date.parse(a.created_at) >= Date.parse(runStartedAt);
 
 /**
  * Opt-in request header for `GET /runs/:id`, sent only together with `If-None-Match` when the client holds

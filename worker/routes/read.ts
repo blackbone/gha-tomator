@@ -3,7 +3,7 @@ import { unzipSync, strFromU8 } from "fflate";
 import { parse } from "yaml";
 import type { HonoEnv } from "../env";
 import { gh, ghError, ghFetch, GhError, ghParts, graphql, passthrough } from "../gh";
-import { PATCH_HEADER, type RunDetailPatch } from "../../src/api/types";
+import { ofAttempt, PATCH_HEADER, type RunDetailPatch } from "../../src/api/types";
 
 const q = (o: Record<string, string | number | undefined>) => {
   const s = new URLSearchParams();
@@ -22,8 +22,9 @@ const pickJob = (j: any) => ({
   steps: (j.steps ?? []).map((s: any) => ({ number: s.number, name: s.name, status: s.status, conclusion: s.conclusion, started_at: s.started_at, completed_at: s.completed_at })),
 });
 const pickArtifact = (a: any) => ({ id: a.id, name: a.name, size_in_bytes: a.size_in_bytes, expired: a.expired, expires_at: a.expires_at, created_at: a.created_at });
-/** Newest live `result` artifact: a re-run adds one per attempt next to the older attempts' artifacts. */
-const newestResult = (arts: any[]) => arts.reduce<any>((best, x) => (x.name === "result" && !x.expired && (!best || x.id > best.id) ? x : best), undefined);
+/** Newest live `result` artifact, created at or after `since` (the attempt's `run_started_at`) when given: a re-run adds one per attempt next to the older attempts' artifacts. */
+const newestResult = (arts: any[], since: string | undefined) =>
+  arts.reduce<any>((best, x) => (x.name === "result" && !x.expired && (since === undefined || ofAttempt(x, since)) && (!best || x.id > best.id) ? x : best), undefined);
 
 export const read = new Hono<HonoEnv>()
   .get("/me", async (c) => {
@@ -69,7 +70,7 @@ export const repo = new Hono<HonoEnv>()
   .get("/runs/:id{[0-9]+}/result", async (c) => {
     const { o, r, id } = c.req.param() as { o: string; r: string; id: string };
     const arts = await gh<any>(c, `/repos/${o}/${r}/actions/runs/${id}/artifacts?name=result`);
-    const a = newestResult(arts.artifacts);
+    const a = newestResult(arts.artifacts, c.req.query("since"));
     if (!a) return c.json({ result: null });
     const z = await ghFetch(c, `/repos/${o}/${r}/actions/artifacts/${a.id}/zip`, { redirect: "manual" });
     const loc = z.headers.get("location");
