@@ -243,6 +243,61 @@ describe("editor store", () => {
     expect(JSON.parse(mem.get("gk:editor:acme/app")!)).toEqual({ baseHead: head, texts: { [B]: upstream + "# mine\n" } });
   });
 
+  it("keeps open rebase conflicts across graph edits and session restore until resolved", () => {
+    const head = "b".repeat(40), upstream = BUILD.replace("echo lint", "echo theirs"), mine = BUILD.replace("echo lint", "echo mine");
+    const s = make();
+    s.rebase(tree(head, upstream), { [B]: mine }, [{ path: ".github/workflows/build.yml", conflict: "overlap", base: BUILD }]);
+    const conflict = { path: ".github/workflows/build.yml", conflict: "overlap", base: BUILD };
+    expect(JSON.parse(mem.get("gk:editor:acme/app")!)).toEqual({ baseHead: head, texts: { [B]: mine }, conflicts: [conflict] });
+    // a graph edit is not a resolution
+    s.setField(n(B, "pkg"), "name", "P");
+    expect(s.getState().conflicts).toEqual([conflict]);
+
+    const again = createEditorStore({ owner: "acme", repo: "app", canWrite: true });
+    again.load(tree(head, upstream), { restore: true });
+    expect(again.getState().conflicts).toEqual([conflict]);
+    expect(again.getState().texts[B]).toBe(s.getState().texts[B]);
+    // older base on restore: conflicts stay next to the rebase request
+    const newer = createEditorStore({ owner: "acme", repo: "app", canWrite: true });
+    newer.load(tree("c".repeat(40), upstream), { restore: true });
+    expect(newer.getState()).toMatchObject({ restoredFromOlderBase: true, conflicts: [conflict] });
+
+    // the YAML tab resolves it, and so does "Keep my text"
+    again.setText(B, again.getState().texts[B] + "# merged\n");
+    expect(again.getState().conflicts).toEqual([]);
+    expect(JSON.parse(mem.get("gk:editor:acme/app")!).conflicts).toBeUndefined();
+    s.keepConflicts();
+    expect(s.getState().conflicts).toEqual([]);
+  });
+
+  it("drops a conflict once its file is back at the upstream text", () => {
+    const s = make();
+    s.rebase(tree("b".repeat(40)), { [B]: BUILD + "# mine\n" }, [{ path: ".github/workflows/build.yml", conflict: "overlap", base: BUILD }]);
+    s.deleteJob(n(B, "pkg"));
+    expect(s.getState().conflicts).toHaveLength(1);
+    s.setText(D, DEPLOY + "# other\n");
+    expect(s.getState().conflicts).toHaveLength(1);
+    s.setText(B, BUILD);
+    expect(s.getState().conflicts).toEqual([]);
+    // a rebase result already at the upstream text (emptied file deleted upstream) is no conflict either
+    s.rebase(tree("c".repeat(40)), { [B]: BUILD }, [{ path: ".github/workflows/build.yml", conflict: "deleted", base: BUILD }]);
+    expect(s.getState().conflicts).toEqual([]);
+  });
+
+  it("puts back an edited file deleted upstream as a new file on restore", () => {
+    const head = "b".repeat(40), gone = "ci:.github/workflows/gone.yml";
+    const conflict = { path: ".github/workflows/gone.yml", conflict: "deleted", base: "x: 1\n" };
+    mem.set("gk:editor:acme/app", JSON.stringify({ baseHead: head, texts: { [gone]: "x: 2\n", "ci:../evil.yml": "x", "ci:.github/workflows/big.yml": "x" }, conflicts: [conflict, { path: 1 }] }));
+    const s = createEditorStore({ owner: "acme", repo: "app", canWrite: true });
+    s.load({ ...tree(head), skipped: ["ci:.github/workflows/big.yml"] }, { restore: true });
+    const st = s.getState();
+    expect(st.tree!.files.map((f) => f.path)).toEqual([".github/workflows/build.yml", ".github/workflows/deploy.yml", ".github/workflows/main.yml", ".github/workflows/gone.yml"]);
+    expect(st.original[gone]).toBe("");
+    expect(st.texts[gone]).toBe("x: 2\n");
+    expect(st.conflicts).toEqual([conflict]);
+    expect(s.changedFiles()).toEqual([{ path: ".github/workflows/gone.yml", before: "", after: "x: 2\n" }]);
+  });
+
   it("drops saved state when edits are reverted and ignores garbage", () => {
     const s = make();
     s.setField(n(B, "lint"), "name", "L");

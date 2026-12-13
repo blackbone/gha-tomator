@@ -120,6 +120,23 @@ describe("rebase of a file put back after an upstream delete", () => {
   });
 });
 
+describe("rebase: YAML comments and CRLF", () => {
+  const crlf = (t: string) => t.replace(/\n/g, "\r\n");
+  const base = "# build\non: workflow_call\njobs:\n  lint: # fast\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo lint\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n";
+
+  it("keeps independent edits and comments byte-for-byte, CRLF included", () => {
+    for (const t of [(x: string) => x, crlf]) {
+      const mine = t(base.replace("echo test", "echo mine")), theirs = t(base.replace("# build", "# build, by them"));
+      expect(rebase(t(base), mine, theirs)).toEqual({ ok: true, text: t(base.replace("echo test", "echo mine").replace("# build", "# build, by them")) });
+    }
+  });
+
+  it("conflicts when both sides change the same commented line, CRLF included", () => {
+    for (const t of [(x: string) => x, crlf])
+      expect(rebase(t(base), t(base.replace("# fast", "# mine")), t(base.replace("# fast", "# theirs")))).toEqual({ ok: false, conflict: "overlap" });
+  });
+});
+
 describe("rebaseAll", () => {
   const tree = (files: { path: string; text: string }[]) => ({ baseHead: "b".repeat(40), defaultBranch: "master", layout: null, skipped: [], files: files.map((f) => ({ branch: "ci", oid: "", ...f })) });
   const lines = Array.from({ length: 20 }, (_, i) => `l${i}`).join("\n") + "\n";
@@ -143,9 +160,14 @@ describe("rebaseAll", () => {
       "ci:b.yml": lines.replace("l1\n", "l1 me\n"),
       "ci:c.yml": "x: 2\n",
     });
-    expect(r.conflicts).toEqual([{ path: "b.yml", conflict: "overlap" }, { path: "c.yml", conflict: "deleted" }]);
+    expect(r.conflicts).toEqual([{ path: "b.yml", conflict: "overlap", base: lines }, { path: "c.yml", conflict: "deleted", base: "x: 1\n" }]);
     expect(r.tree.files.map((f) => [f.path, f.text])).toEqual([["a.yml", fresh.files[0]!.text], ["b.yml", fresh.files[1]!.text], ["c.yml", ""]]);
     expect(fresh.files).toHaveLength(2); // input untouched
+  });
+
+  it("refuses an edited file that became binary or over 1 MB upstream instead of putting it back empty", () => {
+    const fresh = { ...tree([]), skipped: ["ci:big.yml"] };
+    expect(() => rebaseAll([{ path: "big.yml", before: "x: 1\n", after: "x: 2\n" }], fresh)).toThrow(/big\.yml is now binary or over 1 MB/);
   });
 });
 

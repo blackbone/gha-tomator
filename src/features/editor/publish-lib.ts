@@ -73,21 +73,25 @@ export const rebaseFile = (f: Changed & { after: string }, fresh: string | null)
 export const compareUrl = (owner: string, repo: string, base: string, head: string) =>
   `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${base}...${head}`;
 
-export type Conflict = { path: string; conflict: "deleted" | "overlap" };
+/** `base`: the text the user's edit was made on, so a later rebase re-applies the edit itself, not a revert of upstream's change. */
+export type Conflict = { path: string; conflict: "deleted" | "overlap"; base: string | null };
 
 /**
  * Rebase every edited ci workflow onto `fresh` (the layout file is regenerated from positions, so it is skipped).
  * A conflicting file keeps the user's text for a manual fix; one deleted upstream is put back as a new file so the edit isn't lost.
+ * Throws when an edited file became unloadable upstream (binary or over 1 MB): it can't be merged, and putting it back would overwrite it.
  */
 export function rebaseAll(changed: Changed[], fresh: CiTree): { tree: CiTree; texts: Record<string, string>; conflicts: Conflict[] } {
   const files = [...fresh.files], texts: Record<string, string> = {}, conflicts: Conflict[] = [];
   for (const f of changed) {
     if (f.path === LAYOUT_PATH || f.after === null) continue;
+    const fk = fileKey({ branch: CI, path: f.path });
+    if (fresh.skipped.includes(fk)) throw new Error(`${f.path} is now binary or over 1 MB in ${CI}: it can't be rebased. Revert your edits to it in the YAML tab to rebase the rest.`);
     const up = files.find((x) => x.branch === CI && x.path === f.path);
     const r = rebase(f.before, f.after, up?.text ?? null);
-    if (!r.ok) conflicts.push({ path: f.path, conflict: r.conflict });
+    if (!r.ok) conflicts.push({ path: f.path, conflict: r.conflict, base: f.before });
     if (!up) files.push({ branch: CI, path: f.path, text: "", oid: "" });
-    texts[fileKey({ branch: CI, path: f.path })] = r.ok ? r.text : f.after;
+    texts[fk] = r.ok ? r.text : f.after;
   }
   return { tree: { ...fresh, files }, texts, conflicts };
 }
