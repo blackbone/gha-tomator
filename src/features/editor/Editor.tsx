@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { useMatch, useNavigate } from "react-router";
@@ -17,9 +17,11 @@ import { Properties } from "./Properties";
 import { Publish } from "./Publish";
 import { createEditorStore, useEditor, type ChangedFile, type EditorStore } from "./store";
 import { confirmDeleteJobs, ErrorBanner, Toolbar } from "./Toolbar";
-import { YamlPane } from "./YamlPane";
 
 type View = "graph" | "yaml";
+
+// CodeMirror is only downloaded when the YAML view is first opened.
+const YamlPane = lazy(() => import("./YamlPane").then((m) => ({ default: m.YamlPane })));
 
 /** CI editor routes (graph and `publish`): load the `ci` tree once per visit and share one store between both screens. */
 export function Editor() {
@@ -95,7 +97,7 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
         </aside>
         <div className="relative">
           <div className="absolute inset-0">
-            {view === "graph" ? <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canWrite} /> : <YamlPane store={store} canWrite={canWrite} />}
+            {view === "graph" ? <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canWrite} /> : <Suspense fallback={<Empty>Loading YAML…</Empty>}><YamlPane store={store} canWrite={canWrite} /></Suspense>}
           </div>
           <ErrorBanner store={store} />
         </div>

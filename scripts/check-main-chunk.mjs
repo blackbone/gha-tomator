@@ -1,5 +1,6 @@
-// After `vite build`: fail when @xyflow/react lands in the chunks index.html loads eagerly (the editor route must stay lazy).
-import { readFileSync } from "node:fs";
+// After `vite build`: fail when @xyflow/react lands in the chunks index.html loads eagerly (the editor route must stay lazy),
+// or CodeMirror lands in the editor route chunk (the YAML view must stay lazy).
+import { readdirSync, readFileSync } from "node:fs";
 
 const dir = new URL("../dist/client/", import.meta.url);
 const html = readFileSync(new URL("index.html", dir), "utf8");
@@ -11,4 +12,10 @@ if (bad.length) {
   console.error(`@xyflow/react is in the main chunk(s): ${bad.join(", ")}`);
   process.exit(1);
 }
-console.log(`main chunk ok: ${eager.length} eager chunk(s) without @xyflow`);
+// CSS class prefixes survive minification: react-flow__ marks the editor chunk, cm-editor marks CodeMirror
+const all = readdirSync(new URL("assets/", dir)).filter((f) => f.endsWith(".js")).map((f) => readFileSync(new URL(`assets/${f}`, dir), "utf8"));
+if (all.some((src) => src.includes("react-flow__") && src.includes("cm-editor"))) {
+  console.error("CodeMirror is in the editor route chunk: YamlPane must stay lazy");
+  process.exit(1);
+}
+console.log(`main chunk ok: ${eager.length} eager chunk(s) without @xyflow; editor chunk without CodeMirror`);
