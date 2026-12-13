@@ -24,8 +24,8 @@ function stub(handler: (call: Call) => [number, unknown]) {
   });
   return calls;
 }
-const publish = (mode: "commit" | "pr", files = [{ path: ".github/workflows/a.yml", content: WF }]) =>
-  app.request("/r/o/r/publish", { method: "POST", body: JSON.stringify({ files, baseHead: HEAD, mode, message: "Edit\n\nbody" }) }, {});
+const publish = (mode: "commit" | "pr", files = [{ path: ".github/workflows/a.yml", content: WF }], baseHead = HEAD) =>
+  app.request("/r/o/r/publish", { method: "POST", body: JSON.stringify({ files, baseHead, mode, message: "Edit\n\nbody" }) }, {});
 const gqlErr = (type: string | undefined, message: string): [number, unknown] => [200, { errors: [{ type, message }] }];
 const commitOk: [number, unknown] = [200, { data: { createCommitOnBranch: { commit: { oid: "c", url: "u" } } } }];
 const ciRef: [number, unknown] = [200, { object: { sha: HEAD } }];
@@ -124,16 +124,19 @@ describe("POST /publish", () => {
 
   describe("PR retry after a lost response", () => {
     const pull = (headRefName: string, title = "Edit", isCrossRepository = false) => ({ number: 9, url: "pr9", title, headRefName, headRefOid: "d".repeat(40), isCrossRepository });
-    const prior = async (parent = HEAD, content = WF) => ({ parents: [{ sha: parent }], files: [{ filename: ".github/workflows/a.yml", status: "modified", sha: await blobSha(content) }] });
-    const retry = async (open: unknown[], commit: unknown) => {
+    const prior = async (parent = HEAD, content = WF, alg: "SHA-1" | "SHA-256" = "SHA-1") => ({
+      parents: [{ sha: parent }],
+      files: [{ filename: ".github/workflows/a.yml", status: "modified", sha: await blobSha(content, alg) }],
+    });
+    const retry = async (open: unknown[], commit: unknown, head = HEAD) => {
       const calls = stub((c) => {
-        if (c.path.endsWith("/git/ref/heads/ci")) return ciRef;
+        if (c.path.endsWith("/git/ref/heads/ci")) return [200, { object: { sha: head } }];
         if (isPullList(c)) return pulls(open);
         if (c.path.includes("/commits/")) return [200, commit];
         if (c.path === "/graphql") return commitOk;
         return [201, { html_url: "new", number: 10 }];
       });
-      const res = await publish("pr");
+      const res = await publish("pr", undefined, head);
       return { calls, res, created: calls.some((c) => c.path.endsWith("/git/refs")) };
     };
 
@@ -152,6 +155,24 @@ describe("POST /publish", () => {
       const { res, created } = await retry([pull("ci-edit/octo-20261210T090807")], await commit());
       expect(await res.json()).toMatchObject({ number: 10 });
       expect(created).toBe(true);
+    });
+
+    describe("in a SHA-256 repository", () => {
+      const H256 = "a".repeat(64);
+      it("returns the PR it already opened without creating a ref, commit or PR", async () => {
+        const { res, calls } = await retry([pull("ci-edit/octo-20261210T090807")], await prior(H256, WF, "SHA-256"), H256);
+        expect(await res.json()).toEqual({ mode: "pr", url: "pr9", number: 9, branch: "ci-edit/octo-20261210T090807" });
+        expect(calls.filter((c) => c.method !== "GET" && !isPullList(c))).toEqual([]);
+      });
+      it.each([
+        ["other content", () => prior(H256, WF + "# x\n", "SHA-256")],
+        ["other parent", () => prior("e".repeat(64), WF, "SHA-256")],
+        ["a SHA-1 id for the same content", () => prior(H256, WF, "SHA-1").then((p) => ({ ...p, files: p.files.map((f) => ({ ...f, sha: f.sha + "0".repeat(24) })) }))],
+      ])("opens a new PR when the open one has %s", async (_, commit) => {
+        const { res, created } = await retry([pull("ci-edit/octo-20261210T090807")], await commit(), H256);
+        expect(await res.json()).toMatchObject({ number: 10 });
+        expect(created).toBe(true);
+      });
     });
 
     it("ignores other users' branches and other titles without fetching their commits", async () => {

@@ -71,9 +71,15 @@ describe("prBranchRe", () => {
 });
 
 describe("blobSha", () => {
-  it("matches git hash-object", async () => {
-    expect(await blobSha("")).toBe("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
-    expect(await blobSha("hello\n")).toBe("ce013625030ba8dba906f756967f9e9ca394464a");
+  // Reference ids from `git hash-object --stdin` in repositories with --object-format=sha1 / sha256.
+  const multi = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n";
+  it.each([
+    ["", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"],
+    ["name: ✓ сборка\n", "9e7c35eaf357824e002adb136dfc157da568d9cb", "5f655216a8cbb34d4f5097921885b5fd1f9c25b24fbb1b8d6b11b10f8c647b09"],
+    [multi, "973e78341ba5c8d969d520c66bb982b7408cf214", "b46430fbb9d44b3a17abda896909c8768e82fe323ba6edd658684caac2376b39"],
+  ])("matches git hash-object for %j", async (text, sha1, sha256) => {
+    expect(await blobSha(text)).toBe(sha1);
+    expect(await blobSha(text, "SHA-256")).toBe(sha256);
   });
 });
 
@@ -94,7 +100,19 @@ describe("isSamePublish", () => {
   it("accepts the same files on the same base", async () => {
     expect(await isSamePublish(commit(), H, files)).toBe(true);
   });
-  it.each([[{ parent: "b".repeat(40) }], [{ a: "0".repeat(40) }], [{ bStatus: "modified" }], [{ extra: true }]])("rejects %j", async (over) => {
+  it("accepts a SHA-256 repository's blob id", async () => {
+    const H256 = "a".repeat(64);
+    expect(await isSamePublish(commit({ parent: H256, a: await blobSha("hello\n", "SHA-256") }), H256, files)).toBe(true);
+  });
+  it.each([
+    [{ parent: "b".repeat(40) }],
+    [{ a: "0".repeat(40) }],
+    [{ a: "0".repeat(64) }],
+    [{ a: "ce013625030ba8dba906f756967f9e9ca394464a00" }],
+    [{ a: "CE013625030BA8DBA906F756967F9E9CA394464A" }],
+    [{ bStatus: "modified" }],
+    [{ extra: true }],
+  ])("rejects %j", async (over) => {
     expect(await isSamePublish(commit(over), H, files)).toBe(false);
   });
 });
