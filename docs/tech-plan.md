@@ -200,7 +200,7 @@ Why not the Contents API `PUT`: it only checks the file's blob SHA, not the bran
 - Worker secrets in the CF dashboard: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_KEY` (32 bytes, base64).
 - Two GitHub Apps: production and preview (own callback URL each). CF preview deploys get a separate domain; its callback is registered in the preview App.
 - App settings: public, permissions from §6, webhooks off, expiring tokens on, callback `https://<domain>/auth/callback`, "Request user authorization during installation" on.
-- The project's own CI (GitHub Actions): typecheck, Vitest, Playwright against the preview URL. It doesn't deploy.
+- The project's own CI (GitHub Actions): typecheck, Vitest, Playwright on the commit's own build (the required result), then Playwright against the preview URL when its `/version.txt` shows the PR head (push: the commit). It doesn't deploy.
 
 ## 10. Implementation order
 

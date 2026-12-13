@@ -47,11 +47,19 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - if: steps.browsers.outputs.cache-hit == 'true'
         run: pnpm exec playwright install-deps chromium
+      # The required run: Playwright serves this commit's own build from the step above.
       - run: pnpm e2e
+      # Separate run against the repo variable PREVIEW_URL, only when the preview reports the PR head (push: the commit) as its build.
+      # shortcut: a preview still building is skipped, not awaited; poll its /version.txt once the suite covers branch-specific behaviour.
+      - id: preview
+        run: node scripts/preview-url.mjs
         env:
-          # shortcut: the preview Worker serves whichever branch it is linked to, not necessarily this commit; wait for its Workers Build once the suite covers branch-specific behaviour.
-          # Unset repo variable PREVIEW_URL → Playwright serves the build from the step above.
-          BASE_URL: ${{ vars.PREVIEW_URL }}
+          PREVIEW_URL: ${{ vars.PREVIEW_URL }}
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      - if: steps.preview.outputs.url
+        run: pnpm e2e
+        env:
+          BASE_URL: ${{ steps.preview.outputs.url }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
