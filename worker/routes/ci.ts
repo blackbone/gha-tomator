@@ -28,23 +28,26 @@ async function commit(c: any, o: string, r: string, branch: string, head: string
   return res.createCommitOnBranch.commit as { oid: string; url: string };
 }
 
-type Pr = { number: number; url: string };
+type Pr = { number: number; url: string; isCrossRepository: boolean };
 /** A branch under `ci-edit/<login>-` with its tip commit and its open PR to `ci`, if any. */
 type EditRef = {
   name: string;
-  target: { oid: string; message?: string; parents?: { nodes: { oid: string }[] }; author?: { user: { databaseId: number | null } | null } | null };
+  target: { oid: string; message?: string; committedDate?: string; parents?: { nodes: { oid: string }[] }; author?: { user: { databaseId: number | null } | null } | null };
   associatedPullRequests: { nodes: Pr[] };
 };
 type EditRefs = { repository: { refs: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: EditRef[] } } };
 
-/** Every branch named like the login's PR branches, all pages: the tip and the open PR come in the same query, so there is no per-branch or per-PR call. */
+/**
+ * Every branch named like the login's PR branches, all pages: the tip and the open PR come in the same query, so there is no per-branch or per-PR call.
+ * shortcut: the first 10 open PRs of a head name are read to skip fork PRs with the same branch name, page them if forks ever open more.
+ */
 async function editRefs(c: any, o: string, r: string, login: string) {
   const re = prBranchRe(login);
   const out: EditRef[] = [];
   for (let after: string | null = null; ; ) {
     const d: EditRefs = await graphql<EditRefs>(
       c,
-      `query($o:String!,$r:String!,$q:String!,$after:String){repository(owner:$o,name:$r){refs(refPrefix:"refs/heads/",query:$q,first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name target{oid ... on Commit{message parents(first:2){nodes{oid}} author{user{databaseId}}}} associatedPullRequests(states:OPEN,baseRefName:"${CI}",first:1){nodes{number url}}}}}}`,
+      `query($o:String!,$r:String!,$q:String!,$after:String){repository(owner:$o,name:$r){refs(refPrefix:"refs/heads/",query:$q,first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name target{oid ... on Commit{message committedDate parents(first:2){nodes{oid}} author{user{databaseId}}}} associatedPullRequests(states:OPEN,baseRefName:"${CI}",first:10){nodes{number url isCrossRepository}}}}}}`,
       { o, r, q: `ci-edit/${login}-`, after },
     );
     const { nodes, pageInfo } = d.repository.refs;
@@ -96,29 +99,42 @@ export const ci = new Hono<HonoEnv>()
       // baseHead doesn't move after a PR, so a manual retry resumes the publish it already started instead of repeating it (spec 7.3: safe retries).
       const [title, ...rest] = body.message.split("\n");
       const { uid, login } = c.get("session");
-      const refs = await editRefs(c, o, r, login);
-      // Done part = a tip commit by this user, on baseHead, with this title and exactly these files (file list from REST: only for tips that got this far).
-      let done: string | undefined;
-      for (const b of refs) {
-        const t = b.target;
-        if (t.author?.user?.databaseId !== uid || t.parents?.nodes.length !== 1 || t.parents.nodes[0]!.oid !== body.baseHead || t.message?.split("\n")[0]!.trim() !== title!.trim()) continue;
-        if (!(await isSamePublish(await gh<RestCommit>(c, `/repos/${o}/${r}/commits/${t.oid}`), body.baseHead, body.files))) continue;
-        const pr = b.associatedPullRequests.nodes[0];
-        if (pr) return c.json<PublishResult>({ mode: "pr", url: pr.url, number: pr.number, branch: b.name });
-        done ??= b.name; // committed, the PR is missing: only the PR is left to open
-      }
-      const start = async () => {
+      /** Own branches whose tip is exactly this publish (by this user, on baseHead, this title and files; the file list comes from REST, only for tips that got this far), earliest commit first. */
+      const match = async () => {
+        const refs = await editRefs(c, o, r, login);
+        const same: EditRef[] = [];
+        for (const b of refs) {
+          const t = b.target;
+          if (t.author?.user?.databaseId !== uid || t.parents?.nodes.length !== 1 || t.parents.nodes[0]!.oid !== body.baseHead || t.message?.split("\n")[0]!.trim() !== title!.trim()) continue;
+          if (await isSamePublish(await gh<RestCommit>(c, `/repos/${o}/${r}/commits/${t.oid}`), body.baseHead, body.files)) same.push(b);
+        }
+        const at = (b: EditRef) => Date.parse(b.target.committedDate ?? "");
+        return { refs, same: same.sort((a, b) => at(a) - at(b) || (a.name < b.name ? -1 : 1)) };
+      };
+      let { refs, same } = await match();
+      let branch = same[0]?.name;
+      if (!branch) {
         const createRef = (name: string): Promise<string> => gh(c, `/repos/${o}/${r}/git/refs`, { method: "POST", body: JSON.stringify({ ref: `refs/heads/${name}`, sha: body.baseHead }) }).then(() => name);
         const name = prBranchName(login, new Date());
         // A branch of ours still on baseHead is a publish that stopped before its commit: reuse it rather than leave it behind.
         // New name taken, 422 "Reference already exists": two publishes in the same second; retry once with a suffix.
         const reuse = refs.find((b) => b.target.oid === body.baseHead);
-        const branch = reuse ? reuse.name : await createRef(name).catch((e) => (e instanceof GhError && e.status === 422 && /already exists/i.test(e.message) ? createRef(`${name}-2`) : Promise.reject(e)));
+        const created = reuse ? reuse.name : await createRef(name).catch((e) => (e instanceof GhError && e.status === 422 && /already exists/i.test(e.message) ? createRef(`${name}-2`) : Promise.reject(e)));
         // A failed commit may still have landed (timeout), so the branch is never deleted: the next retry finds it above.
-        await commit(c, o, r, branch, body.baseHead, body);
-        return branch;
-      };
-      const branch = done ?? (await start());
+        // Stale here = the reused branch moved under us (an overlapping retry committed first): settled by the re-match below, not by the ci stale answer.
+        let moved: unknown;
+        await commit(c, o, r, created, body.baseHead, body).catch((e) => {
+          if (!(e instanceof GhError) || classifyPublishError(e) !== "stale") throw e;
+          moved = e;
+        });
+        // Overlapping publishes of one edit each commit to a branch; all of them then agree on the earliest one, so only it gets the PR.
+        // shortcut: two such commits within the same second can still pick different branches, needs a lock (KV/DO) to close.
+        ({ same } = await match());
+        if (!same.length && moved) throw moved;
+        branch = same[0]?.name ?? created;
+      }
+      const open = same.flatMap((b) => b.associatedPullRequests.nodes.filter((p) => !p.isCrossRepository).map((p) => ({ ...p, branch: b.name })))[0];
+      if (open) return c.json<PublishResult>({ mode: "pr", url: open.url, number: open.number, branch: open.branch });
       const pulls = `/repos/${o}/${r}/pulls`;
       const pr = await gh<{ html_url: string; number: number }>(c, pulls, { method: "POST", body: JSON.stringify({ title, body: rest.join("\n").trim() || "Edited in githubkins.", head: branch, base: CI }) }).catch(async (e) => {
         // 422 "A pull request already exists": a concurrent retry opened it first; answer with that one.
@@ -130,7 +146,8 @@ export const ci = new Hono<HonoEnv>()
     } catch (e) {
       if (!(e instanceof GhError)) throw e;
       const kind = classifyPublishError(e);
-      if (kind === "stale") return stale(await ciHead().catch(() => null));
+      // PR mode compared the ci HEAD itself above; a stale commit there is about the ci-edit branch and passes through with GitHub's reason.
+      if (kind === "stale" && body.mode === "commit") return stale(await ciHead().catch(() => null));
       // Only a direct commit to ci is answered with "protected" (the SPA then offers a PR); in PR mode a PR would fail the same way.
       if (kind === "protected" && body.mode === "commit") return c.json({ error: "protected", message: e.message }, 409);
       // GraphQL reports FORBIDDEN in a 200 body (wrapped as 422 by graphql()); surface it as GitHub's 403 with its reason.

@@ -113,19 +113,21 @@ describe("POST /publish", () => {
     const UID = 1;
     const MSG = "Edit\n\nbody";
     const OLD = "ci-edit/octo-20261210T090807";
-    type Commit = { parent: string; message: string; author: number; files: { filename: string; status: string; sha: string | null }[] };
+    type Commit = { parent: string; message: string; author: number; date: string; files: { filename: string; status: string; sha: string | null }[] };
     /** In-memory GitHub: refs, commits and PRs of one repository. `lose(call)` applies the write, then answers 502 (accepted, response lost). */
     function github(head = HEAD, alg: "SHA-1" | "SHA-256" = "SHA-1") {
       const refs = new Map<string, string>();
       const commits = new Map<string, Commit>();
-      const prs: { number: number; html_url: string; head: string }[] = [];
-      const gh = { refs, commits, prs, ciHead: head, lose: (_: Call): boolean => false, deny: (_: Call): boolean => false, calls: [] as Call[], seed, writes: () => gh.calls.filter((c) => c.method !== "GET" && !isRefList(c)) };
+      const prs: { number: number; html_url: string; head: string; fork?: boolean }[] = [];
+      const gh = { refs, commits, prs, ciHead: head, lose: (_: Call): boolean => false, deny: (_: Call): boolean | Promise<boolean> => false, calls: [] as Call[], seed, writes: () => gh.calls.filter((c) => c.method !== "GET" && !isRefList(c)) };
       /** A branch with one commit on `parent`, as an earlier publish would have left it. */
-      async function seed(name: string, o: Partial<{ parent: string; content: string; author: number; message: string; pr: boolean }> = {}) {
+      async function seed(name: string, o: Partial<{ parent: string; content: string; author: number; message: string; pr: boolean | "fork" }> = {}) {
         const oid = `${commits.size + 1}`.padStart(head.length, "0");
-        commits.set(oid, { parent: o.parent ?? head, message: o.message ?? MSG, author: o.author ?? UID, files: [{ filename: ".github/workflows/a.yml", status: "modified", sha: await blobSha(o.content ?? WF, alg) }] });
+        const sha = await blobSha(o.content ?? WF, alg);
+        // one second per commit, in commit order
+        commits.set(oid, { parent: o.parent ?? head, message: o.message ?? MSG, author: o.author ?? UID, date: new Date(Date.UTC(2026, 11, 10, 9, 0, commits.size)).toISOString(), files: [{ filename: ".github/workflows/a.yml", status: "modified", sha }] });
         refs.set(name, oid);
-        if (o.pr) prs.push({ number: prs.length + 1, html_url: `pr${prs.length + 1}`, head: name });
+        if (o.pr) prs.push({ number: prs.length + 1, html_url: `pr${prs.length + 1}`, head: name, ...(o.pr === "fork" && { fork: true }) });
         return gh;
       }
       const reply = async (c: Call): Promise<Reply> => {
@@ -135,11 +137,11 @@ describe("POST /publish", () => {
           const from = Number(c.body.variables.after ?? 0);
           const nodes = all.slice(from, from + 100).map(([name, oid]) => {
             const k = commits.get(oid);
-            const pr = prs.find((p) => p.head === name);
+            const open = prs.filter((p) => p.head === name);
             return {
               name,
-              target: { oid, ...(k && { message: k.message, parents: { nodes: [{ oid: k.parent }] }, author: { user: { databaseId: k.author } } }) },
-              associatedPullRequests: { nodes: pr ? [{ number: pr.number, url: pr.html_url }] : [] },
+              target: { oid, ...(k && { message: k.message, committedDate: k.date, parents: { nodes: [{ oid: k.parent }] }, author: { user: { databaseId: k.author } } }) },
+              associatedPullRequests: { nodes: open.map((p) => ({ number: p.number, url: p.html_url, isCrossRepository: !!p.fork })) },
             };
           });
           return [200, { data: { repository: { refs: { pageInfo: { hasNextPage: from + 100 < all.length, endCursor: String(from + 100) }, nodes } } } }];
@@ -160,16 +162,16 @@ describe("POST /publish", () => {
           await seed(i.branch.branchName, { parent: i.expectedHeadOid, content: atob(i.fileChanges.additions[0].contents), message: i.message.headline });
           return [200, { data: { createCommitOnBranch: { commit: { oid: refs.get(i.branch.branchName), url: "u" } } } }];
         }
-        if (c.path.endsWith("/pulls") && c.method === "GET") return [200, prs.filter((p) => c.search.includes(`head=o:${p.head}`))];
+        if (c.path.endsWith("/pulls") && c.method === "GET") return [200, prs.filter((p) => !p.fork && c.search.includes(`head=o:${p.head}`))];
         if (c.path.endsWith("/pulls")) {
-          if (prs.some((p) => p.head === c.body.head)) return [422, { message: "Validation Failed", errors: [{ message: `A pull request already exists for o:${c.body.head}.` }] }];
+          if (prs.some((p) => !p.fork && p.head === c.body.head)) return [422, { message: "Validation Failed", errors: [{ message: `A pull request already exists for o:${c.body.head}.` }] }];
           prs.push({ number: prs.length + 1, html_url: `pr${prs.length + 1}`, head: c.body.head });
           return [201, prs.at(-1)];
         }
         return [404, { message: "Not Found" }];
       };
       gh.calls = stub(async (c) => {
-        if (gh.deny(c)) return [403, { message: "Resource not accessible by integration" }];
+        if (await gh.deny(c)) return [403, { message: "Resource not accessible by integration" }];
         const lost = gh.lose(c);
         const res = await reply(c);
         return lost ? [502, { message: "Server Error" }] : res;
@@ -238,7 +240,51 @@ describe("POST /publish", () => {
       expect(body.number).toBe(5);
       expect(before.has(body.branch)).toBe(false);
       for (const [name, oid] of before) expect(g.refs.get(name)).toBe(oid);
-      expect(g.calls.some((c) => c.path.includes("/commits/"))).toBe(false);
+      // only its own new tip is read back; none of the look-alikes
+      expect(g.calls.filter((c) => c.path.includes("/commits/")).map((c) => c.path.split("/").pop())).toEqual([g.refs.get(body.branch)]);
+    });
+
+    it("concurrent retries on a branch that has no commit yet: one commit wins, one PR, neither answers stale", async () => {
+      const g = github();
+      g.refs.set(OLD, HEAD);
+      const [a, b] = await Promise.all([pr(), pr()]);
+      expect(await a.json()).toEqual({ mode: "pr", url: "pr1", number: 1, branch: OLD });
+      expect(await b.json()).toEqual({ mode: "pr", url: "pr1", number: 1, branch: OLD });
+      expect(g.calls.filter(isCommit)).toHaveLength(2);
+      expect([...g.refs.keys()]).toEqual([OLD]);
+      expect(g.prs).toHaveLength(1);
+    });
+
+    it("concurrent first publishes: each commits to its branch, the earliest commit gets the only PR, nothing is deleted", async () => {
+      const g = github();
+      const [a, b] = (await Promise.all([pr(), pr()].map(async (p) => (await p).json()))) as { branch: string; number: number }[];
+      expect(g.refs.size).toBe(2);
+      const first = [...g.refs].sort((x, y) => g.commits.get(x[1])!.date.localeCompare(g.commits.get(y[1])!.date))[0]![0];
+      expect(a).toEqual({ mode: "pr", url: "pr1", number: 1, branch: first });
+      expect(b).toEqual(a);
+      expect(g.prs).toHaveLength(1);
+      expect(g.calls.some((c) => c.method === "DELETE")).toBe(false);
+    });
+
+    it("the reused branch got another publish meanwhile: GitHub's error, not the ci stale answer, no PR", async () => {
+      const g = github();
+      g.refs.set(OLD, HEAD);
+      let hit = false;
+      g.deny = async (c) => {
+        if (isCommit(c) && !hit) await g.seed(OLD, { content: WF + "# x\n" });
+        hit ||= isCommit(c);
+        return false;
+      };
+      const res = await pr();
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ error: "github", message: "Expected branch to point to another commit" });
+      expect(g.prs).toEqual([]);
+    });
+
+    it("a fork's PR from a branch of the same name is not its own: opens its PR on the committed branch", async () => {
+      const g = await github().seed(OLD, { pr: "fork" });
+      expect(await (await pr()).json()).toEqual({ mode: "pr", url: "pr2", number: 2, branch: OLD });
+      expect(g.writes().every(isPrCreate)).toBe(true);
     });
 
     it.each<[string, Parameters<ReturnType<typeof github>["seed"]>[1]]>([
