@@ -66,10 +66,6 @@ export function rebase(original: string | null, edited: string, fresh: string | 
   return text === false ? { ok: false, conflict: "overlap" } : { ok: true, text };
 }
 
-/** `ci-graph.json` is written whole (spec 7.2): the regenerated layout replaces upstream's, new (`before: ""`) or not. */
-export const rebaseFile = (f: Changed & { after: string }, fresh: string | null): Rebased =>
-  f.path === LAYOUT_PATH ? { ok: true, text: f.after } : rebase(f.before, f.after, fresh);
-
 export const compareUrl = (owner: string, repo: string, base: string, head: string) =>
   `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${base}...${head}`;
 
