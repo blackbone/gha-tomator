@@ -121,6 +121,61 @@ describe("GET /runs/:id composite ETag", () => {
     expect(r.headers.get("etag")).toBeNull();
   });
 
+  describe("with X-Gk-Patch", () => {
+    const patch = (inm?: string) => get("/api/r/octo/repo/runs/9", { headers: { "X-Gk-Patch": "1", ...(inm && { "If-None-Match": inm }) } });
+
+    it("answers a mixed 200/304 with only the changed parts and refetches nothing", async () => {
+      const calls = mock(['"r1"', '"j2"', '"a1"']);
+      const r = await patch(encodeEtag(TAGS));
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ jobs: [] });
+      expect(decodeEtag(r.headers.get("etag")!, 3)).toEqual(['"r1"', '"j2"', '"a1"']);
+      expect(calls).toHaveLength(3); // the full reply spends 5: see the test above
+    });
+
+    it("answers 304 when every part is unchanged", async () => {
+      const calls = mock(TAGS);
+      const r = await patch(encodeEtag(TAGS));
+      expect(r.status).toBe(304);
+      expect(calls).toHaveLength(3);
+    });
+
+    it("answers a full RunDetail on a cold cache (no If-None-Match)", async () => {
+      const calls = mock(TAGS);
+      const r = await patch();
+      expect(await r.json()).toEqual({ run: expect.objectContaining({ id: 9 }), jobs: [], artifacts: [] });
+      expect(decodeEtag(r.headers.get("etag")!, 3)).toEqual(TAGS);
+      expect(calls).toHaveLength(3);
+    });
+
+    it("answers a full RunDetail when the If-None-Match is not a composite it can use", async () => {
+      mock(TAGS);
+      expect(await (await patch('"junk"')).json()).toEqual({ run: expect.objectContaining({ id: 9 }), jobs: [], artifacts: [] });
+    });
+
+    it("keeps the previous upstream ETag of a 304 part that GitHub sent without one", async () => {
+      mock(['"r2"', '"j1"', '"a1"'], { 1: () => new Response(null, { status: 304 }) });
+      const r = await patch(encodeEtag(TAGS));
+      expect(await r.json()).toEqual({ run: expect.objectContaining({ id: 9 }) });
+      expect(decodeEtag(r.headers.get("etag")!, 3)).toEqual(['"r2"', '"j1"', '"a1"']);
+    });
+
+    it("maps a rate-limited part to 429 like the full reply", async () => {
+      const calls = mock(TAGS, { 0: () => Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "retry-after": "5" } }) });
+      const r = await patch(encodeEtag(TAGS));
+      expect(r.status).toBe(429);
+      expect(r.headers.get("retry-after")).toBe("5");
+      expect(calls).toHaveLength(3);
+    });
+
+    it("ignores other header values", async () => {
+      const calls = mock(['"r1"', '"j2"', '"a1"']);
+      const r = await get("/api/r/octo/repo/runs/9", { headers: { "X-Gk-Patch": "0", "If-None-Match": encodeEtag(TAGS)! } });
+      expect(await r.json()).toMatchObject({ run: { id: 9 }, jobs: [], artifacts: [] });
+      expect(calls).toHaveLength(5);
+    });
+  });
+
   it("treats a garbage If-None-Match as none", async () => {
     const calls = mock(TAGS);
     for (const inm of ['"junk"', `"${btoa(JSON.stringify(['"a\nb"', '"x"', '"y"']))}"`]) expect((await run(inm)).status).toBe(200);
@@ -150,6 +205,14 @@ describe("GET /runs/:id/result", () => {
     expect(zip!.headers.get("Authorization")).toMatch(/^Bearer /);
     expect(blob!.url).toBe(SIGNED);
     expect(blob!.headers.get("Authorization")).toBeNull();
+  });
+
+  it("reads the newest live result artifact when a re-run added another", async () => {
+    const calls = mock(zipSync({ "result.json": strToU8('{"attempt":2}') }), {
+      [ARTS]: () => Response.json({ artifacts: [{ id: 2, name: "result", expired: false }, { id: 3, name: "result", expired: false }, { id: 4, name: "other", expired: false }, { id: 5, name: "result", expired: true }] }),
+    });
+    expect(await result()).toEqual({ result: { attempt: 2 } });
+    expect(calls[1]!.url).toBe(`${API}/repos/octo/repo/actions/artifacts/3/zip`);
   });
 
   it("rejects result.json over 64 KB", async () => {

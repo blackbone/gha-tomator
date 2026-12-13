@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router";
 import { ChevronRight, ChevronDown } from "lucide-react";
 import { api, ApiError } from "@/api/client";
 import { ErrorText } from "@/components/ErrorText";
-import type { Job, RunDetail } from "@/api/types";
+import { runKeys, type Job, type RunDetail } from "@/api/types";
 import { Page } from "@/components/Layout";
 import { Alert, Empty, Section } from "@/components/ui";
 import { StatusPill, StatusText } from "@/components/status";
@@ -15,6 +15,9 @@ import { ago, bytes, dur, short } from "@/lib/utils";
 import { ciSha } from "./RunsTable";
 
 const POLL = 7;
+type Result = { result: Record<string, unknown> | null; error?: string };
+/** Network errors and 5xx are transient (e.g. right after going back online); a 4xx answer stays as it is. */
+const retryTransient = (n: number, e: Error) => !(e instanceof ApiError && e.status < 500) && n < 2;
 
 function JobRow({ job, now, open, toggle }: { job: Job; now: number; open: boolean; toggle: () => void }) {
   return (
@@ -53,8 +56,9 @@ export function RunCard() {
   const now = useNow();
   const [openJobs, setOpen] = useState<Record<number, boolean>>({});
   const q = useQuery({
-    queryKey: ["run", owner, repo, id],
-    queryFn: () => api<RunDetail>(`${base}/runs/${id}`),
+    queryKey: runKeys.detail(owner, repo, id),
+    // patch: on a mixed 200/304 the Worker leaves out the parts that did not change and the client keeps its copy of them.
+    queryFn: () => api<RunDetail>(`${base}/runs/${id}`, { patch: true }),
     // Right after dispatch the run may 404 for a few seconds: retry with backoff.
     retry: (n, e) => e instanceof ApiError && e.status === 404 && n < 8,
     retryDelay: (n) => Math.min(1000 * 2 ** n, 10_000),
@@ -62,10 +66,18 @@ export function RunCard() {
   });
   const run = q.data?.run;
   const done = run?.status === "completed";
-  const result = useQuery({ queryKey: ["run-result", owner, repo, id], queryFn: () => api<{ result: Record<string, unknown> | null; error?: string }>(`${base}/runs/${id}/result`), enabled: done, staleTime: Infinity, retry: false });
+  // One result per attempt: a re-run keeps `id` and bumps `run_attempt`, so the previous attempt's result never shows.
+  const result = useQuery({
+    queryKey: runKeys.result(owner, repo, id, run?.run_attempt ?? 0),
+    queryFn: () => api<Result>(`${base}/runs/${id}/result`),
+    enabled: done,
+    staleTime: Infinity,
+    retry: retryTransient,
+  });
 
   if (q.isPending) return <Page wide><div className="text-fg-muted">{q.failureCount ? "Creating run… waiting for GitHub to list it" : "Loading…"}</div></Page>;
-  if (q.isError || !run) return <Page wide><Alert><ErrorText error={q.error} /></Alert></Page>;
+  // A failed refresh keeps the card on the last data (Freshness marks it stale); only a card without data shows the error.
+  if (!q.data || !run) return <Page wide><Alert><ErrorText error={q.error} /></Alert></Page>;
   const ci = ciSha(run);
 
   return (

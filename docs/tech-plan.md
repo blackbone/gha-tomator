@@ -95,7 +95,12 @@ All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:o
 | `POST /api/r/:o/:r/dispatch` | `POST .../workflows/{id}/dispatches` | `X-GitHub-Api-Version: 2026-03-10`, returns `workflow_run_id` |
 | `POST /api/r/:o/:r/publish` | GraphQL `createCommitOnBranch` (+ REST `git/refs`, `pulls` for PR) | see §8 |
 
-ETag: the client keeps ETags per query key in memory and sends `If-None-Match`. The Worker forwards the header to GitHub and passes the 304 back. A 304 doesn't count against the primary rate limit.
+ETag: the client keeps ETags per request path, with the body they belong to, in memory and sends `If-None-Match`. The Worker forwards the header to GitHub and passes the 304 back. A 304 doesn't count against the primary rate limit.
+
+Run cache (keys in `src/api/types.ts`, `runKeys`):
+- `GET /runs/:id` carries a composite ETag: one upstream ETag per part (run, jobs, artifacts). All parts 304 → 304. Otherwise the Worker refetches the parts that answered 304 and returns a full `RunDetail`, unless the request has `X-Gk-Patch: 1` next to `If-None-Match`: then it returns a `RunDetailPatch` without the unchanged parts, and the client merges it over the body it holds for that ETag. The client sends the header only when it holds that body.
+- The build result belongs to one attempt: the query key is `owner/repo/id/run_attempt`, and the Worker returns `result.json` from the newest non-expired `result` artifact of the run. A re-run (same `id`, higher `run_attempt`) never shows the previous attempt's result.
+- The cache is per tab and in memory only: nothing is persisted or shared, and it is dropped when the session ends (401 or sign-out).
 
 ## 5. Sign-in and session
 

@@ -67,18 +67,28 @@ export async function passthrough(c: C, path: string, pick?: (j: any) => unknown
   return c.json(withSsoPartial(pick ? pick(j) : j, r.headers.get("x-github-sso")), 200, r.headers.get("etag") ? { ETag: r.headers.get("etag")! } : {});
 }
 
+type Parts<T extends unknown[]> = { data: T; etag?: string };
+/** Like `Parts`, with `undefined` for every part GitHub answered 304 to: unchanged since the client's ETag. */
+type Patch<T extends unknown[]> = { data: { [K in keyof T]: T[K] | undefined }; etag?: string };
+
 /**
  * Several GETs behind one composite ETag (see etag.ts). Null when every part answered 304: the caller replies 304.
- * Otherwise parts that answered 304 are refetched in full; parts that changed reuse their 200.
+ * Otherwise, by default, parts that answered 304 are refetched in full and parts that changed reuse their 200.
+ * With `patch` the 304 parts are not refetched but left `undefined` (the client holds them), which saves a counted
+ * GET per unchanged part; the composite then keeps their previous upstream ETags.
  */
-export async function ghParts<T extends unknown[]>(c: C, paths: { [K in keyof T]: string }): Promise<{ data: T; etag?: string } | null> {
+export async function ghParts<T extends unknown[]>(c: C, paths: { [K in keyof T]: string }, patch?: false): Promise<Parts<T> | null>;
+export async function ghParts<T extends unknown[]>(c: C, paths: { [K in keyof T]: string }, patch: boolean): Promise<Patch<T> | null>;
+export async function ghParts<T extends unknown[]>(c: C, paths: { [K in keyof T]: string }, patch = false): Promise<Patch<T> | null> {
   const prev = decodeEtag(c.req.header("if-none-match"), paths.length);
   let rs = await Promise.all(paths.map((p, i) => ghFetch(c, p, { etag: prev?.[i] })));
   if (prev && rs.every((r) => r.status === 304)) return null;
   const bad = rs.find((r) => !r.ok && r.status !== 304);
   if (bad) await json(bad); // fail before the refetch round, which would spend counted calls (possibly while rate-limited)
-  rs = await Promise.all(rs.map((r, i) => (r.status === 304 ? ghFetch(c, paths[i]!) : r)));
-  return { data: (await Promise.all(rs.map((r) => json(r)))) as T, etag: encodeEtag(rs.map((r) => r.headers.get("etag"))) };
+  if (!patch) rs = await Promise.all(rs.map((r, i) => (r.status === 304 ? ghFetch(c, paths[i]!) : r)));
+  const data = await Promise.all(rs.map((r) => (r.status === 304 ? undefined : json(r))));
+  // A 304 part has no body, so only `prev` (defined whenever GitHub could answer 304) can supply its ETag.
+  return { data: data as Patch<T>["data"], etag: encodeEtag(rs.map((r, i) => (r.status === 304 ? (r.headers.get("etag") ?? prev?.[i]) : r.headers.get("etag")))) };
 }
 
 export function onGhError(err: Error, c: C) {
