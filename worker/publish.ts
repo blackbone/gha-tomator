@@ -35,18 +35,21 @@ export const prBranchName = (login: string, date: Date) => `ci-edit/${login}-${d
 /** Matches exactly the names `prBranchName` gives `login` (plus the `-2` collision suffix); GitHub logins are [A-Za-z0-9-], no regex escaping needed. */
 export const prBranchRe = (login: string) => new RegExp(`^ci-edit/${login}-\\d{8}T\\d{6}(-2)?$`);
 
-/** Git blob id of UTF-8 text: sha1("blob <byte length>\0" + bytes). */
-export async function blobSha(text: string) {
+/** Git blob id of UTF-8 text: hash("blob <byte length>\0" + bytes); SHA-1 or SHA-256 for SHA-256 repositories. */
+export async function blobSha(text: string, alg: "SHA-1" | "SHA-256" = "SHA-1") {
   const b = new TextEncoder().encode(text);
   const h = new TextEncoder().encode(`blob ${b.length}\0`);
   const buf = new Uint8Array(h.length + b.length);
   buf.set(h);
   buf.set(b, h.length);
-  return [...new Uint8Array(await crypto.subtle.digest("SHA-1", buf))].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return [...new Uint8Array(await crypto.subtle.digest(alg, buf))].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
 /** A REST commit (`GET /repos/:o/:r/commits/:sha`), only the fields `isSamePublish` reads. */
 export type RestCommit = { parents: { sha: string }[]; files?: { filename: string; status: string; sha: string | null }[] };
+
+/** Hash algorithm of a Git object id by its length; any other id (unknown algorithm) never matches. */
+const OID_ALG: Record<number, "SHA-1" | "SHA-256" | undefined> = { 40: "SHA-1", 64: "SHA-256" };
 
 /** True when `commit` is exactly `files` applied on `baseHead`, i.e. the publish already went through (retry after a lost response). */
 export async function isSamePublish(commit: RestCommit, baseHead: string, files: PublishBody["files"]): Promise<boolean> {
@@ -56,7 +59,9 @@ export async function isSamePublish(commit: RestCommit, baseHead: string, files:
     files.map(async (f) => {
       const g = byPath.get(f.path);
       if (!g) return false;
-      return f.content === null ? g.status === "removed" : g.status !== "removed" && g.sha === (await blobSha(f.content));
+      if (f.content === null) return g.status === "removed";
+      const alg = g.sha ? OID_ALG[g.sha.length] : undefined;
+      return g.status !== "removed" && !!alg && g.sha === (await blobSha(f.content, alg));
     }),
   );
   return same.every(Boolean);
