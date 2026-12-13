@@ -92,7 +92,7 @@ describe("Editor", () => {
     const yamlTab = await screen.findByRole("tab", { name: "YAML" });
     fireEvent.click(yamlTab);
     expect(yamlTab.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByText("ci:.github/workflows/build.yml")).toBeTruthy();
+    expect(await screen.findByText("ci:.github/workflows/build.yml")).toBeTruthy();
     fireEvent.click(screen.getByText("release: main.yml"));
     expect(screen.getByText("release:.github/workflows/main.yml")).toBeTruthy();
     expect(m.fitView).not.toHaveBeenCalled();
