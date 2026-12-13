@@ -234,7 +234,8 @@ describe("Publish screen", () => {
   const open = async () => {
     show("/acme/app/editor/publish");
     await screen.findByText("Publish to ci");
-    await vi.waitFor(() => expect(screen.getAllByText(": passed")).toHaveLength(4));
+    // The first full validation cold-loads the workflow parser, which can exceed waitFor's 1 s default on CI runners.
+    await vi.waitFor(() => expect(screen.getAllByText(": passed")).toHaveLength(4), { timeout: 4000 });
   };
 
   it("shows the diff, passing validation, the default message and commits", async () => {

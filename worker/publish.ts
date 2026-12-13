@@ -48,8 +48,8 @@ export async function blobSha(text: string, alg: "SHA-1" | "SHA-256" = "SHA-1") 
 /** A REST commit (`GET /repos/:o/:r/commits/:sha`), only the fields `isSamePublish` reads. */
 export type RestCommit = { parents: { sha: string }[]; files?: { filename: string; status: string; sha: string | null }[] };
 
-/** Hash algorithm of a Git object id by its length; anything else (unknown format) never matches. */
-const oidAlg = (oid: string | null) => (!oid || !/^[0-9a-f]+$/.test(oid) ? undefined : oid.length === 40 ? "SHA-1" : oid.length === 64 ? "SHA-256" : undefined);
+/** Hash algorithm of a Git object id by its length; any other id (unknown algorithm) never matches. */
+const OID_ALG: Record<number, "SHA-1" | "SHA-256" | undefined> = { 40: "SHA-1", 64: "SHA-256" };
 
 /** True when `commit` is exactly `files` applied on `baseHead`, i.e. the publish already went through (retry after a lost response). */
 export async function isSamePublish(commit: RestCommit, baseHead: string, files: PublishBody["files"]): Promise<boolean> {
@@ -60,7 +60,7 @@ export async function isSamePublish(commit: RestCommit, baseHead: string, files:
       const g = byPath.get(f.path);
       if (!g) return false;
       if (f.content === null) return g.status === "removed";
-      const alg = oidAlg(g.sha);
+      const alg = g.sha ? OID_ALG[g.sha.length] : undefined;
       return g.status !== "removed" && !!alg && g.sha === (await blobSha(f.content, alg));
     }),
   );

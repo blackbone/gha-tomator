@@ -167,7 +167,7 @@ describe("POST /publish", () => {
       it.each([
         ["other content", () => prior(H256, WF + "# x\n", "SHA-256")],
         ["other parent", () => prior("e".repeat(64), WF, "SHA-256")],
-        ["a SHA-1 id for the same content", () => prior(H256, WF, "SHA-1").then((p) => ({ ...p, files: p.files.map((f) => ({ ...f, sha: f.sha + "0".repeat(24) })) }))],
+        ["a SHA-1 id padded to 64 chars", () => prior(H256, WF, "SHA-1").then((p) => ({ ...p, files: p.files.map((f) => ({ ...f, sha: f.sha + "0".repeat(24) })) }))],
       ])("opens a new PR when the open one has %s", async (_, commit) => {
         const { res, created } = await retry([pull("ci-edit/octo-20261210T090807")], await commit(), H256);
         expect(await res.json()).toMatchObject({ number: 10 });
