@@ -8,8 +8,8 @@ import { useMe } from "@/features/auth/auth";
 import { cn, short } from "@/lib/utils";
 import { validateWorkflow, validateWorkflowFull, type Issue, type IssueKind } from "@shared/yaml/validate";
 import { Diff } from "./Diff";
-import { CI, fileKey, LAYOUT_PATH } from "./model";
-import { compareUrl, defaultMessage, outcomeOf, publishBody, rebaseAll, type Conflict, type Outcome } from "./publish-lib";
+import { CI, LAYOUT_PATH } from "./model";
+import { compareUrl, defaultMessage, outcomeOf, publishBody, rebaseAll, type Outcome } from "./publish-lib";
 import { useEditor, type ChangedFile, type EditorStore } from "./store";
 
 const CHECKS: [IssueKind, string][] = [
@@ -41,10 +41,7 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
   const [mode, setMode] = useState<PublishBody["mode"]>("commit");
   const [message, setMessage] = useState(() => (changed.length ? defaultMessage(changed) : ""));
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  // each with the text the rebase left in the file: a conflict counts as resolved once that text is changed (or kept explicitly)
-  const [conflicts, setConflicts] = useState<(Conflict & { text: string })[]>([]);
-  const texts = useEditor(store, (s) => s.texts);
-  const unresolved = conflicts.filter((c) => texts[fileKey({ branch: CI, path: c.path })] === c.text);
+  const unresolved = useEditor(store, (s) => s.conflicts);
   const [busy, setBusy] = useState<"write" | "rebase" | "reload" | null>(null);
   const [error, setError] = useState<unknown>(null);
   // stay here while Write/Rebase/Reload runs (links and browser back): their result replaces the store texts, edits made on the graph meanwhile would be lost
@@ -72,7 +69,6 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
   const write = () =>
     run("write", async () => {
       setOutcome(null);
-      setConflicts([]);
       const o = await api<PublishResult>(`${base}/publish`, { method: "POST", body: publishBody(changed, baseHead, mode, message) }).then(
         (result) => outcomeOf({ result }),
         (error) => outcomeOf({ error }),
@@ -89,11 +85,16 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
       const fresh = await fetchTree();
       if (!fresh.baseHead) throw new Error(`Branch ${CI} no longer exists.`);
       const from = store.editBase();
-      // restored edits were made on an older ci: rebase them from the files as they were there, not from the current ones
-      const files = from && from !== baseHead ? await Promise.all(changed.map(async (f) => (f.path === LAYOUT_PATH ? f : { ...f, before: await fileAt(f.path, from) }))) : changed;
+      const older = from && from !== baseHead ? from : null;
+      // an open conflict re-applies the edit from the text it was made on; restored edits were made on an older ci: from the files as they were there
+      const files = await Promise.all(
+        changed.map(async (f) => {
+          const c = unresolved.find((c) => c.path === f.path);
+          return c ? { ...f, before: c.base } : older && f.path !== LAYOUT_PATH ? { ...f, before: await fileAt(f.path, older) } : f;
+        }),
+      );
       const r = rebaseAll(files, fresh);
-      store.rebase(r.tree, r.texts);
-      setConflicts(r.conflicts.map((c) => ({ ...c, text: r.texts[fileKey({ branch: CI, path: c.path })]! })));
+      store.rebase(r.tree, r.texts, r.conflicts);
       setOutcome(null);
     });
 
@@ -207,7 +208,7 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
                 <li key={c.path}>{c.path}: {c.conflict === "deleted" ? `deleted in ${CI}, will be created again` : `${CI} changed the same lines`}</li>
               ))}
             </ul>
-            <Button size="sm" className="mt-2" onClick={() => setConflicts([])}>Keep my text</Button>
+            <Button size="sm" className="mt-2" onClick={store.keepConflicts}>Keep my text</Button>
           </Alert>
         )}
       </div>

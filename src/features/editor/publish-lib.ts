@@ -73,7 +73,8 @@ export const rebaseFile = (f: Changed & { after: string }, fresh: string | null)
 export const compareUrl = (owner: string, repo: string, base: string, head: string) =>
   `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${base}...${head}`;
 
-export type Conflict = { path: string; conflict: "deleted" | "overlap" };
+/** `base`: the text the user's edit was made on, so a later rebase re-applies the edit itself, not a revert of upstream's change. */
+export type Conflict = { path: string; conflict: "deleted" | "overlap"; base: string | null };
 
 /**
  * Rebase every edited ci workflow onto `fresh` (the layout file is regenerated from positions, so it is skipped).
@@ -85,7 +86,7 @@ export function rebaseAll(changed: Changed[], fresh: CiTree): { tree: CiTree; te
     if (f.path === LAYOUT_PATH || f.after === null) continue;
     const up = files.find((x) => x.branch === CI && x.path === f.path);
     const r = rebase(f.before, f.after, up?.text ?? null);
-    if (!r.ok) conflicts.push({ path: f.path, conflict: r.conflict });
+    if (!r.ok) conflicts.push({ path: f.path, conflict: r.conflict, base: f.before });
     if (!up) files.push({ branch: CI, path: f.path, text: "", oid: "" });
     texts[fileKey({ branch: CI, path: f.path })] = r.ok ? r.text : f.after;
   }

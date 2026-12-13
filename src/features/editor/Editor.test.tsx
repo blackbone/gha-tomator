@@ -305,6 +305,66 @@ describe("Publish screen", () => {
     expect(screen.queryByText("Resolve the rebase conflicts first")).toBeNull();
   });
 
+  const conflictOnRebase = async (upstream: CiTree) => {
+    const { ApiError } = await import("@/api/client");
+    publish.mockRejectedValue(new ApiError(409, { error: "stale", head: NEW }));
+    const router = show("/acme/app/editor/publish");
+    await screen.findByText("Publish to ci");
+    await vi.waitFor(() => expect(write().disabled).toBe(false));
+    fireEvent.click(write());
+    fresh = upstream;
+    fireEvent.click(await screen.findByRole("button", { name: "Rebase edits onto e90b3d2" }));
+    await vi.waitFor(() => expect(m.store!.getState().tree!.baseHead).toBe(NEW));
+    return router;
+  };
+
+  it("keeps an unresolved conflict across the graph, a new visit and another base move", async () => {
+    const router = await conflictOnRebase(at(NEW, VALID.replace("echo lint", "echo theirs")));
+    expect(await screen.findByText(/ci changed the same lines/)).toBeTruthy();
+    // both versions stay available: upstream's as the diff base, the user's as the text
+    expect(m.store!.getState().original[B]).toBe(VALID.replace("echo lint", "echo theirs"));
+    expect(m.store!.getState().texts[B]).toBe(EDITED);
+
+    fireEvent.click(screen.getByText("← Back to graph"));
+    await screen.findByText("ci @ e90b3d2");
+    await act(() => router.navigate("/acme/app/editor/publish"));
+    expect(await screen.findByText(/ci changed the same lines/)).toBeTruthy();
+    expect(write().disabled).toBe(true);
+
+    // a new visit after ci moved again (upstream dropped its change): the edit is re-applied from the text it was made on, no file fetch
+    cleanup();
+    const NEWER = "f00d".padEnd(40, "0"), upstream = VALID.replace("on: workflow_call", "on:\n  workflow_call:");
+    fresh = at(NEWER, upstream);
+    m.api.mockImplementationOnce(() => Promise.resolve(at(NEWER, upstream)));
+    show("/acme/app/editor/publish");
+    expect(await screen.findByText(/restored from ci e90b3d2; ci is now at f00d000/)).toBeTruthy();
+    expect(screen.getByText(/ci changed the same lines/)).toBeTruthy();
+    expect(write().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Rebase edits onto f00d000" }));
+    await vi.waitFor(() => expect(m.store!.getState().restoredFromOlderBase).toBe(false));
+    expect(m.store!.getState().texts[B]).toBe(upstream.replace("echo lint", "echo edited"));
+    expect(screen.queryByText(/ci changed the same lines/)).toBeNull();
+    await vi.waitFor(() => expect(write().disabled).toBe(false));
+    expect(publish).toHaveBeenCalledTimes(1); // only the rejected write
+  });
+
+  it("keeps an edit to a file another author deleted, through a new visit, until kept explicitly", async () => {
+    const gone = { ...at(NEW), files: at(NEW).files.filter((f) => !(f.branch === "ci" && f.path.endsWith("build.yml"))) };
+    await conflictOnRebase(gone);
+    expect(await screen.findByText(/deleted in ci, will be created again/)).toBeTruthy();
+    cleanup();
+    m.api.mockImplementationOnce(() => Promise.resolve(gone));
+    show("/acme/app/editor/publish");
+    expect(await screen.findByText(/deleted in ci, will be created again/)).toBeTruthy();
+    expect(m.store!.getState().texts[B]).toBe(EDITED);
+    expect(write().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Keep my text" }));
+    await vi.waitFor(() => expect(write().disabled).toBe(false));
+    publish.mockResolvedValue({ mode: "commit", oid: NEW, url: "https://github.com/acme/app/commit/x" });
+    fireEvent.click(write());
+    await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ files: [{ path: ".github/workflows/build.yml", content: EDITED }], baseHead: NEW })));
+  });
+
   const openRouted = async () => {
     const router = show("/acme/app/editor/publish");
     await screen.findByText("Publish to ci");

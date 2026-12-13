@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 import type { CiTree } from "@shared/schemas";
 import * as wf from "@shared/yaml/workflow";
 import { cycleIfConnect, cycleMessage } from "@shared/yaml/validate";
+import type { Conflict } from "./publish-lib";
 import { buildGraph, CI, fileKey, LAYOUT_PATH, layoutOf, nodeId, parseLayout, serializeLayout, splitNode, type Layout } from "./model";
 
 export type EditorState = {
@@ -21,13 +22,17 @@ export type EditorState = {
   highlight: Set<string>;
   /** Edits restored from sessionStorage were made against an older `ci` HEAD: publish must rebase them. */
   restoredFromOlderBase: boolean;
+  /** Unresolved rebase conflicts: Write stays blocked until the YAML tab changes the file or the user keeps their text. */
+  conflicts: Conflict[];
 };
 export type OpResult = { ok: true } | { ok: false; error: string; cycle?: string[] };
 export type ChangedFile = { path: string; before: string; after: string };
-type Saved = { baseHead: string | null; texts: Record<string, string> };
+type Saved = { baseHead: string | null; texts: Record<string, string>; conflicts?: Conflict[] };
 
 const OK: OpResult = { ok: true };
 const NO_HIGHLIGHT = new Set<string>();
+/** A ci workflow file key that may be put back as a new file when missing from the tree (the server allows the same paths). */
+const WORKFLOW_KEY = new RegExp(`^${CI}:\\.github/workflows/[\\w.-]+\\.ya?ml$`);
 const emptyLayout = (): Layout => ({ v: 1, groups: {}, nodes: {} });
 const storage = (): Storage | undefined => {
   try {
@@ -42,7 +47,10 @@ function readSaved(key: string): Saved | null {
     const j = JSON.parse(storage()?.getItem(key) ?? "null");
     if (!j || typeof j !== "object" || !j.texts || typeof j.texts !== "object") return null;
     const texts = Object.fromEntries(Object.entries(j.texts).filter((e): e is [string, string] => typeof e[1] === "string"));
-    return { baseHead: typeof j.baseHead === "string" ? j.baseHead : null, texts };
+    const conflicts = (Array.isArray(j.conflicts) ? j.conflicts : []).filter(
+      (c: Conflict) => c && typeof c.path === "string" && (c.conflict === "deleted" || c.conflict === "overlap") && (c.base === null || typeof c.base === "string"),
+    );
+    return { baseHead: typeof j.baseHead === "string" ? j.baseHead : null, texts, conflicts };
   } catch {
     return null;
   }
@@ -51,7 +59,7 @@ function readSaved(key: string): Saved | null {
 export function createEditorStore({ owner, repo, canWrite }: { owner: string; repo: string; canWrite: boolean }) {
   const key = `gk:editor:${owner}/${repo}`;
   const listeners = new Set<() => void>();
-  let s: EditorState = { tree: null, original: {}, texts: {}, positions: emptyLayout(), pinned: false, selection: {}, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false };
+  let s: EditorState = { tree: null, original: {}, texts: {}, positions: emptyLayout(), pinned: false, selection: {}, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false, conflicts: [] };
   /** `ci` HEAD the current edits are based on (older than `tree.baseHead` after an older-base restore). */
   let editBase: string | null = null;
   let changedCache: { texts: Record<string, string>; positions: Layout; pinned: boolean; out: ChangedFile[] } | null = null;
@@ -88,11 +96,14 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     return out;
   }
 
-  function persist(texts: Record<string, string>) {
+  /** Save the changed texts and open conflicts of the current state. */
+  function persist() {
     const st = storage();
     if (!st) return;
+    const texts = Object.fromEntries(Object.entries(s.texts).filter(([k, t]) => t !== s.original[k]));
+    const saved: Saved = { baseHead: editBase, texts, ...(s.conflicts.length && { conflicts: s.conflicts }) };
     try {
-      if (Object.keys(texts).length) st.setItem(key, JSON.stringify({ baseHead: editBase, texts } satisfies Saved));
+      if (Object.keys(texts).length) st.setItem(key, JSON.stringify(saved));
       else st.removeItem(key);
     } catch {
       // quota exceeded: edits stay in memory only
@@ -108,23 +119,28 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     return null;
   }
 
-  function writeText(fk: string, text: string, patch: Partial<EditorState> = {}): OpResult {
+  /** `resolve`: the edit resolves the file's conflict (YAML tab); graph edits keep it open. */
+  function writeText(fk: string, text: string, patch: Partial<EditorState>, resolve: boolean): OpResult {
     if (text === s.texts[fk]) return succeed(patch);
     const texts = { ...s.texts, [fk]: text };
-    const changed = Object.fromEntries(Object.entries(texts).filter(([k, t]) => t !== s.original[k]));
     // every restored edit reverted: new edits are based on the current HEAD
-    if (!Object.keys(changed).length) editBase = s.tree?.baseHead ?? null;
-    const r = succeed({ ...patch, texts, restoredFromOlderBase: editBase !== (s.tree?.baseHead ?? null) });
-    persist(changed);
+    if (Object.entries(texts).every(([k, t]) => t === s.original[k])) editBase = s.tree?.baseHead ?? null;
+    // a file back at the upstream text has nothing left to conflict
+    const conflicts = s.conflicts.filter((c) => {
+      const k = fileKey({ branch: CI, path: c.path });
+      return !(resolve && k === fk) && texts[k] !== s.original[k];
+    });
+    const r = succeed({ ...patch, texts, conflicts, restoredFromOlderBase: editBase !== (s.tree?.baseHead ?? null) });
+    persist();
     return r;
   }
 
   /** Apply a text patch to one editable file; `PatchError` (and anything else) becomes a failed result. */
-  function patch(fk: string, fn: (text: string) => string, extra?: Partial<EditorState>): OpResult {
+  function patch(fk: string, fn: (text: string) => string, extra: Partial<EditorState> = {}, resolve = false): OpResult {
     const d = denied(fk);
     if (d) return fail(d);
     try {
-      return writeText(fk, fn(s.texts[fk]!), extra);
+      return writeText(fk, fn(s.texts[fk]!), extra, resolve);
     } catch (e) {
       return fail(e instanceof Error ? e.message : String(e));
     }
@@ -136,24 +152,33 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
   }
 
   function load(tree: CiTree, { restore }: { restore: boolean }) {
-    const original = Object.fromEntries(tree.files.map((f) => [fileKey(f), f.text]));
+    const saved = restore ? readSaved(key) : null;
+    const files = [...tree.files];
+    const original = Object.fromEntries(files.map((f) => [fileKey(f), f.text]));
     const texts = { ...original };
     editBase = tree.baseHead;
     let older = false;
-    const saved = restore ? readSaved(key) : null;
     if (saved) {
-      let any = false;
-      for (const [fk, t] of Object.entries(saved.texts))
-        if (fk in original && fk.startsWith(`${CI}:`) && t !== original[fk]) {
-          texts[fk] = t;
-          any = true;
+      for (const [fk, t] of Object.entries(saved.texts)) {
+        const path = fk.slice(CI.length + 1);
+        // an edited file deleted upstream (kept as a conflict or by "Keep my text"): put it back as a new file, as the rebase did
+        if (!(fk in original) && WORKFLOW_KEY.test(fk) && !tree.skipped.includes(path)) {
+          files.push({ branch: CI, path, text: "", oid: "" });
+          original[fk] = "";
         }
-      if (any && saved.baseHead !== tree.baseHead) {
+        if (fk in original && fk.startsWith(`${CI}:`) && t !== original[fk]) texts[fk] = t;
+      }
+      if (Object.keys(texts).some((k) => texts[k] !== original[k]) && saved.baseHead !== tree.baseHead) {
         editBase = saved.baseHead;
         older = true;
       }
     }
-    set({ tree, original, texts, positions: parseLayout(tree.layout) ?? emptyLayout(), pinned: false, selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: older });
+    const conflicts = (saved?.conflicts ?? []).filter((c) => {
+      const k = fileKey({ branch: CI, path: c.path });
+      return texts[k] !== original[k];
+    });
+    const t = files.length === tree.files.length ? tree : { ...tree, files };
+    set({ tree: t, original, texts, positions: parseLayout(tree.layout) ?? emptyLayout(), pinned: false, selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: older, conflicts });
     return OK;
   }
 
@@ -170,15 +195,20 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     load,
     /** `ci` HEAD the current edits were made against (≠ `tree.baseHead` while `restoredFromOlderBase`). */
     editBase: () => editBase,
-    /** After a rebase: `tree` becomes the base, `edited` (file key → text) the edits on top of it; positions and pin stay. */
-    rebase(tree: CiTree, edited: Record<string, string>) {
+    /** After a rebase: `tree` becomes the base, `edited` (file key → text) the edits on top of it, `conflicts` the files left to resolve; positions and pin stay. */
+    rebase(tree: CiTree, edited: Record<string, string>, conflicts: Conflict[] = []) {
       const original = Object.fromEntries(tree.files.map((f) => [fileKey(f), f.text]));
       const texts = { ...original };
       for (const [fk, t] of Object.entries(edited)) if (fk in original && fk.startsWith(`${CI}:`)) texts[fk] = t;
       editBase = tree.baseHead;
-      set({ tree, original, texts, selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false });
-      persist(Object.fromEntries(Object.entries(texts).filter(([k, t]) => t !== original[k])));
+      set({ tree, original, texts, selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false, conflicts });
+      persist();
       return OK;
+    },
+    /** "Keep my text": the user's text of every conflicting file wins over upstream. */
+    keepConflicts() {
+      set({ conflicts: [] });
+      persist();
     },
     /** After publish: take the fresh tree as the new base and drop saved edits. */
     reset(tree: CiTree) {
@@ -230,7 +260,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     },
     /** YAML tab: replace the whole text (may be invalid YAML; the graph shows the parse error). */
     setText(fk: string, text: string): OpResult {
-      return patch(fk, () => text);
+      return patch(fk, () => text, {}, true);
     },
     /** Move a job node (`fileKey#job`) or a file group (`fileKey`). */
     move(id: string, x: number, y: number): OpResult {
