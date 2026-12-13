@@ -33,6 +33,12 @@ const OK: OpResult = { ok: true };
 const NO_HIGHLIGHT = new Set<string>();
 /** A ci workflow file key that may be put back as a new file when missing from the tree (the server allows the same paths). */
 const WORKFLOW_KEY = new RegExp(`^${CI}:\\.github/workflows/[\\w.-]+\\.ya?ml$`);
+/** Conflicts whose file still differs from upstream: one back at the upstream text has nothing left to conflict. */
+const openConflicts = (conflicts: Conflict[], texts: Record<string, string>, original: Record<string, string>) =>
+  conflicts.filter((c) => {
+    const k = fileKey({ branch: CI, path: c.path });
+    return texts[k] !== original[k];
+  });
 const emptyLayout = (): Layout => ({ v: 1, groups: {}, nodes: {} });
 const storage = (): Storage | undefined => {
   try {
@@ -125,11 +131,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     const texts = { ...s.texts, [fk]: text };
     // every restored edit reverted: new edits are based on the current HEAD
     if (Object.entries(texts).every(([k, t]) => t === s.original[k])) editBase = s.tree?.baseHead ?? null;
-    // a file back at the upstream text has nothing left to conflict
-    const conflicts = s.conflicts.filter((c) => {
-      const k = fileKey({ branch: CI, path: c.path });
-      return !(resolve && k === fk) && texts[k] !== s.original[k];
-    });
+    const conflicts = openConflicts(resolve ? s.conflicts.filter((c) => fileKey({ branch: CI, path: c.path }) !== fk) : s.conflicts, texts, s.original);
     const r = succeed({ ...patch, texts, conflicts, restoredFromOlderBase: editBase !== (s.tree?.baseHead ?? null) });
     persist();
     return r;
@@ -162,7 +164,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
       for (const [fk, t] of Object.entries(saved.texts)) {
         const path = fk.slice(CI.length + 1);
         // an edited file deleted upstream (kept as a conflict or by "Keep my text"): put it back as a new file, as the rebase did
-        if (!(fk in original) && WORKFLOW_KEY.test(fk) && !tree.skipped.includes(path)) {
+        if (!(fk in original) && WORKFLOW_KEY.test(fk) && !tree.skipped.includes(fk)) {
           files.push({ branch: CI, path, text: "", oid: "" });
           original[fk] = "";
         }
@@ -173,10 +175,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
         older = true;
       }
     }
-    const conflicts = (saved?.conflicts ?? []).filter((c) => {
-      const k = fileKey({ branch: CI, path: c.path });
-      return texts[k] !== original[k];
-    });
+    const conflicts = openConflicts(saved?.conflicts ?? [], texts, original);
     const t = files.length === tree.files.length ? tree : { ...tree, files };
     set({ tree: t, original, texts, positions: parseLayout(tree.layout) ?? emptyLayout(), pinned: false, selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: older, conflicts });
     return OK;
@@ -201,7 +200,7 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
       const texts = { ...original };
       for (const [fk, t] of Object.entries(edited)) if (fk in original && fk.startsWith(`${CI}:`)) texts[fk] = t;
       editBase = tree.baseHead;
-      set({ tree, original, texts, selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false, conflicts });
+      set({ tree, original, texts, selection: {}, error: undefined, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false, conflicts: openConflicts(conflicts, texts, original) });
       persist();
       return OK;
     },

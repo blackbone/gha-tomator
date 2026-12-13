@@ -279,6 +279,9 @@ describe("editor store", () => {
     expect(s.getState().conflicts).toHaveLength(1);
     s.setText(B, BUILD);
     expect(s.getState().conflicts).toEqual([]);
+    // a rebase result already at the upstream text (emptied file deleted upstream) is no conflict either
+    s.rebase(tree("c".repeat(40)), { [B]: BUILD }, [{ path: ".github/workflows/build.yml", conflict: "deleted", base: BUILD }]);
+    expect(s.getState().conflicts).toEqual([]);
   });
 
   it("puts back an edited file deleted upstream as a new file on restore", () => {
@@ -286,7 +289,7 @@ describe("editor store", () => {
     const conflict = { path: ".github/workflows/gone.yml", conflict: "deleted", base: "x: 1\n" };
     mem.set("gk:editor:acme/app", JSON.stringify({ baseHead: head, texts: { [gone]: "x: 2\n", "ci:../evil.yml": "x", "ci:.github/workflows/big.yml": "x" }, conflicts: [conflict, { path: 1 }] }));
     const s = createEditorStore({ owner: "acme", repo: "app", canWrite: true });
-    s.load({ ...tree(head), skipped: [".github/workflows/big.yml"] }, { restore: true });
+    s.load({ ...tree(head), skipped: ["ci:.github/workflows/big.yml"] }, { restore: true });
     const st = s.getState();
     expect(st.tree!.files.map((f) => f.path)).toEqual([".github/workflows/build.yml", ".github/workflows/deploy.yml", ".github/workflows/main.yml", ".github/workflows/gone.yml"]);
     expect(st.original[gone]).toBe("");

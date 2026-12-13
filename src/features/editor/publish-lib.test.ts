@@ -164,6 +164,11 @@ describe("rebaseAll", () => {
     expect(r.tree.files.map((f) => [f.path, f.text])).toEqual([["a.yml", fresh.files[0]!.text], ["b.yml", fresh.files[1]!.text], ["c.yml", ""]]);
     expect(fresh.files).toHaveLength(2); // input untouched
   });
+
+  it("refuses an edited file that became binary or over 1 MB upstream instead of putting it back empty", () => {
+    const fresh = { ...tree([]), skipped: ["ci:big.yml"] };
+    expect(() => rebaseAll([{ path: "big.yml", before: "x: 1\n", after: "x: 2\n" }], fresh)).toThrow(/big\.yml is now binary or over 1 MB/);
+  });
 });
 
 describe("outcomeOf", () => {
