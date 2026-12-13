@@ -294,7 +294,7 @@ If a field is defined via alias/anchor/merge key, or in a flow style that can't 
 | No write access / App lacks Workflows | Error with GitHub's reason, edits stay on screen. |
 | Validation failed | Write blocked, list of errors linked to node/line. |
 | Session expired | Sign in again. Unsaved edits are kept in the tab's `sessionStorage` (YAML text only, no tokens). |
-| Network/5xx | Manual retry. Retrying a commit is safe: if the write already went through, the retry is rejected by `baseHead`. |
+| Network/5xx | Manual retry. Retrying a commit is safe: if the write already went through, the retry is rejected by `baseHead`. Retrying a PR is safe: it continues from the step that already went through (branch, commit or PR) and never opens a second PR for the same edit. |
 
 ## 8. General errors and states
 
