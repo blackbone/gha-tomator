@@ -16,3 +16,33 @@ export type Job = { id: number; name: string; status: Status; conclusion: string
 export type Artifact = { id: number; name: string; size_in_bytes: number; expired: boolean; expires_at: string; created_at: string };
 export type RunDetail = { run: Run; jobs: Job[]; artifacts: Artifact[] };
 export type Workflow = { id: number; name: string; path: string; state: string; html_url: string; dispatchable: boolean };
+
+/**
+ * Cache keys for one run (tech-plan §4, §7). GitHub keeps `id` across re-runs and bumps `run_attempt`,
+ * so the result query is keyed by owner/repo/id/attempt. Artifacts come with the run (all attempts' artifacts in one
+ * list) and are narrowed to the current attempt with `ofAttempt`: completed → queued → completed never shows the
+ * previous attempt's result or artifacts. Keys live only in the
+ * per-tab TanStack cache (no shared or persisted cache); the ETag store in client.ts is keyed by request path.
+ */
+export const runKeys = {
+  /** RunDetail of the latest attempt; polled, revalidated with the composite ETag. */
+  detail: (owner: string, repo: string, id: number | string) => ["run", owner, repo, String(id)] as const,
+  /** result.json of one attempt; fetched once after that attempt completes. */
+  result: (owner: string, repo: string, id: number | string, attempt: number) => ["run-result", owner, repo, String(id), attempt] as const,
+};
+
+/**
+ * Whether an artifact belongs to the run's current attempt: GitHub resets `run_started_at` on a re-run, and every
+ * artifact of the attempt is created after it. Unparsable times count as "not of this attempt".
+ */
+export const ofAttempt = (a: Pick<Artifact, "created_at">, runStartedAt: string) => Date.parse(a.created_at) >= Date.parse(runStartedAt);
+
+/**
+ * Opt-in request header for `GET /runs/:id`, sent only together with `If-None-Match` when the client holds
+ * the body that ETag belongs to. The Worker then answers a mixed 200/304 with a `RunDetailPatch`: parts that
+ * GitHub answered 304 are left out instead of refetched. Without the header the reply stays a full RunDetail.
+ * The composite ETag keeps its format (etag.ts): one upstream ETag per part, in the order run, jobs, artifacts.
+ */
+export const PATCH_HEADER = "X-Gk-Patch";
+/** A missing key means "unchanged since the ETag you sent": merge it over the cached RunDetail. */
+export type RunDetailPatch = Partial<RunDetail>;
