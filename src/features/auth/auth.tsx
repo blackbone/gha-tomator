@@ -54,7 +54,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     const on = () => {
       if (!qc.getQueryData(["me"])) return; // never signed in: plain sign-in screen
       setExpired(true);
-      qc.setQueryData(["me"], undefined);
+      qc.clear(); // the next user of this tab must not see this one's runs and repos
     };
     window.addEventListener("gk:unauth", on);
     return () => window.removeEventListener("gk:unauth", on);
