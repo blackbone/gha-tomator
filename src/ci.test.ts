@@ -128,6 +128,6 @@ describe("versionPlugin", () => {
   it("applies only to the client build", () => {
     const { applyToEnvironment } = versionPlugin("x");
     expect(applyToEnvironment({ name: "client" })).toBe(true);
-    expect(applyToEnvironment({ name: "githubkins" })).toBe(false);
+    expect(applyToEnvironment({ name: "gha-tomator" })).toBe(false);
   });
 });

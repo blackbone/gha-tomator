@@ -1,4 +1,4 @@
-# githubkins
+# gha-tomator
 
 A stateless web panel for GitHub Actions: runs per workflow with a `workflow_dispatch` form and run cards, plus a CI editor that shows jobs across workflow files as a graph and publishes changes to the `ci` branch as a commit or a PR. GitHub stores everything; the panel (a React SPA served by a Cloudflare Worker) acts only with the signed-in user's GitHub App user token. Spec: [docs/spec.md](docs/spec.md), technical plan: [docs/tech-plan.md](docs/tech-plan.md), UI mockups: [docs/ui/](docs/ui/README.md).
 

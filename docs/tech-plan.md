@@ -116,7 +116,7 @@ ETag: the client keeps ETags per query key in memory and sends `If-None-Match`. 
 
 ### 5.3 Protection
 
-- CSRF: mutations (`POST`) require `Origin` to match our own origin and the header `X-Requested-With: githubkins`. `SameSite=Lax` + mandatory JSON (`Content-Type: application/json`) force a preflight on cross-origin attempts.
+- CSRF: mutations (`POST`) require `Origin` to match our own origin and the header `X-Requested-With: gha-tomator`. `SameSite=Lax` + mandatory JSON (`Content-Type: application/json`) force a preflight on cross-origin attempts.
 - Rate limit: Workers Rate Limiting binding. By `uid` for `/api/*`, by IP for `/auth/*`. A separate hard limit for `dispatch` and `publish`.
 - No arbitrary proxy: only the routes in §4; GitHub URLs are built on the server.
 - No shared cache: `Cache-Control: private, no-store`, no Cache API.

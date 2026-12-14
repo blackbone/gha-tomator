@@ -18,7 +18,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   const headers: Record<string, string> = {};
   const cached = method === "GET" ? etags.get(path) : undefined;
   if (cached) headers["If-None-Match"] = cached[0];
-  if (method !== "GET") Object.assign(headers, { "Content-Type": "application/json", "X-Requested-With": "githubkins" });
+  if (method !== "GET") Object.assign(headers, { "Content-Type": "application/json", "X-Requested-With": "gha-tomator" });
   const r = await fetch(path, { method, headers, body: init?.body === undefined ? undefined : JSON.stringify(init.body), signal: init?.signal, credentials: "same-origin" });
   if (r.ok || r.status === 304) rateOk();
   if (r.status === 304 && cached) return cached[1] as T;

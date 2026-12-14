@@ -11,7 +11,7 @@
     { "name": "RL_WRITE", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
   ],
   // Public, not a secret. Replace with your production App's slug; .dev.vars overrides it locally.
-  "vars": { "GITHUB_APP_SLUG": "githubkins" },
+  "vars": { "GITHUB_APP_SLUG": "gha-tomator" },
   "observability": { "enabled": true },
   "env": {
     // Worker "githubkins-preview", selected at build time with CLOUDFLARE_ENV=preview. vars and bindings are not inherited.

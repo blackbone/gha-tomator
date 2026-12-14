@@ -25,7 +25,7 @@ export function Install() {
     <Page>
       <div className="border border-border rounded-xl bg-panel p-8 flex flex-col gap-4 items-start max-w-lg mx-auto mt-10">
         <h1 className="text-xl font-semibold m-0">App not installed</h1>
-        <p className="text-fg-muted text-[13px] m-0">Install the githubkins GitHub App on your account or organization and pick the repositories it may access. Your own repository permissions still apply.</p>
+        <p className="text-fg-muted text-[13px] m-0">Install the gha-tomator GitHub App on your account or organization and pick the repositories it may access. Your own repository permissions still apply.</p>
         {q.isError && <Alert>{errorText(q.error)}</Alert>}
         <div className="flex gap-2">
           <a href={installUrl(me.appSlug)} target="_blank" rel="noreferrer"><Button variant="primary">Install on GitHub ↗</Button></a>

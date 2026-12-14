@@ -94,7 +94,7 @@ export const ci = new Hono<HonoEnv>()
         await gh(c, `/repos/${o}/${r}/git/refs/heads/${branch}`, { method: "DELETE" }).catch(() => {}); // best effort: don't leave an empty ci-edit branch
         throw e;
       }
-      const pr = await gh<any>(c, `/repos/${o}/${r}/pulls`, { method: "POST", body: JSON.stringify({ title, body: rest.join("\n").trim() || "Edited in githubkins.", head: branch, base: CI }) });
+      const pr = await gh<any>(c, `/repos/${o}/${r}/pulls`, { method: "POST", body: JSON.stringify({ title, body: rest.join("\n").trim() || "Edited in gha-tomator.", head: branch, base: CI }) });
       return c.json<PublishResult>({ mode: "pr", url: pr.html_url, number: pr.number, branch });
     } catch (e) {
       if (!(e instanceof GhError)) throw e;

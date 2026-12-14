@@ -5,7 +5,7 @@ import { clearCookie, getSealed } from "./session";
 /** Mutations: same Origin + custom header + JSON body (forces CORS preflight cross-origin). */
 export const csrf = createMiddleware<HonoEnv>(async (c, next) => {
   const origin = c.req.header("origin");
-  if (origin !== new URL(c.req.url).origin || c.req.header("x-requested-with") !== "githubkins") return c.json({ error: "csrf" }, 403);
+  if (origin !== new URL(c.req.url).origin || c.req.header("x-requested-with") !== "gha-tomator") return c.json({ error: "csrf" }, 403);
   if (c.req.method !== "POST" || c.req.path.startsWith("/auth/")) return next();
   if (!c.req.header("content-type")?.startsWith("application/json")) return c.json({ error: "json required" }, 415);
   return next();

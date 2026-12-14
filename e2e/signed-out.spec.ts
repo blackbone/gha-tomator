@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("home shows the sign-in screen", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("githubkins", { exact: true })).toBeVisible();
+  await expect(page.getByText("gha-tomator", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", "/auth/login?back=%2F");
 });
 

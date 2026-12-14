@@ -7,7 +7,7 @@ const dispatch = async (headers: Record<string, string>, bindings: Partial<Env> 
 
 describe("CSRF on /api mutations", () => {
   it.each([
-    ["no Origin", { "X-Requested-With": "githubkins", "Content-Type": "application/json" }],
+    ["no Origin", { "X-Requested-With": "gha-tomator", "Content-Type": "application/json" }],
     ["a foreign Origin", { ...CSRF, Origin: "https://evil.test", "Content-Type": "application/json" }],
     ["no X-Requested-With", { Origin: CSRF.Origin, "Content-Type": "application/json" }],
   ])("refuses a POST with %s", async (_, headers) => {

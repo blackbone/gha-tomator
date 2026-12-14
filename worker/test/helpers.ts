@@ -9,7 +9,7 @@ export const testEnv = env as unknown as Env;
 /** https, so cookies get the `__Host-` prefix as in production. */
 export const ORIGIN = "https://gk.test";
 export const TOKEN = "ghu_test_access_token_123";
-export const CSRF = { Origin: ORIGIN, "X-Requested-With": "githubkins" };
+export const CSRF = { Origin: ORIGIN, "X-Requested-With": "gha-tomator" };
 
 const allow = { limit: async () => ({ success: true }) } as unknown as RateLimit;
 /** Runs the Worker's app with always-allow rate limiters (the real ones would trip across tests); `bindings` override single bindings. */

@@ -32,7 +32,7 @@ export async function exchangeCode(env: { GITHUB_CLIENT_ID: string; GITHUB_CLIEN
 
 /** Token → GitHub user; null on any failure. */
 export async function fetchUser(tok: string) {
-  const r = await fetch("https://api.github.com/user", { headers: { Authorization: `Bearer ${tok}`, "User-Agent": "githubkins", Accept: "application/vnd.github+json" } }).catch(() => null);
+  const r = await fetch("https://api.github.com/user", { headers: { Authorization: `Bearer ${tok}`, "User-Agent": "gha-tomator", Accept: "application/vnd.github+json" } }).catch(() => null);
   const u = r?.ok ? await r.json<{ id?: number; login?: string }>().catch(() => null) : null;
   return u?.id && u.login ? { id: u.id, login: u.login } : null;
 }
@@ -72,7 +72,7 @@ export const auth = new Hono<HonoEnv>()
     if (s) {
       await fetch(`https://api.github.com/applications/${c.env.GITHUB_CLIENT_ID}/token`, {
         method: "DELETE",
-        headers: { Authorization: `Basic ${btoa(`${c.env.GITHUB_CLIENT_ID}:${c.env.GITHUB_CLIENT_SECRET}`)}`, "User-Agent": "githubkins", Accept: "application/vnd.github+json" },
+        headers: { Authorization: `Basic ${btoa(`${c.env.GITHUB_CLIENT_ID}:${c.env.GITHUB_CLIENT_SECRET}`)}`, "User-Agent": "gha-tomator", Accept: "application/vnd.github+json" },
         body: JSON.stringify({ access_token: s.tok }),
       }).catch(() => {});
     }

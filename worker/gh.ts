@@ -19,7 +19,7 @@ export function ghFetch(c: C, path: string, init: RequestInit & { etag?: string 
   h.set("Authorization", `Bearer ${c.get("session").tok}`);
   h.set("Accept", h.get("Accept") ?? "application/vnd.github+json");
   h.set("X-GitHub-Api-Version", API_VERSION);
-  h.set("User-Agent", "githubkins");
+  h.set("User-Agent", "gha-tomator");
   if (init.etag) h.set("If-None-Match", init.etag);
   return fetch(path.startsWith("https://") ? path : `https://api.github.com${path}`, { ...init, headers: h });
 }

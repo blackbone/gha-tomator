@@ -1,5 +1,5 @@
 {
-  "name": "githubkins",
+  "name": "gha-tomator",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.28.0",

@@ -30,7 +30,7 @@ export function SignIn({ expired }: { expired?: boolean }) {
           </div>
         ) : (
           <>
-            <div className="text-xl font-semibold">githubkins</div>
+            <div className="text-xl font-semibold">gha-tomator</div>
             <p className="text-fg-muted text-[13px]">
               {expired ? "Your session has expired. Sign in again to continue; unsaved editor changes are kept in this tab." : "Checks, manual builds and the CI graph for your GitHub repositories."}
             </p>
