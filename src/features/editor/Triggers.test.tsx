@@ -35,3 +35,20 @@ describe("triggers", () => {
     expect(onChange).toHaveBeenLastCalledWith({ workflow_dispatch: { inputs: { target: { type: "string" } } } });
   });
 });
+
+describe("trigger comments", () => {
+  it("shows and commits comments of events and inputs", () => {
+    const set = vi.fn();
+    const get = (p: (string | number)[]) => (p.join("/") === "on/push" ? "on push" : "");
+    render(<Triggers on={{ push: null, workflow_dispatch: { inputs: { t: { type: "string" } } } }} onChange={() => {}} comments={{ get, set }} />);
+    const c = screen.getByLabelText("push comment") as HTMLTextAreaElement;
+    expect(c.value).toBe("on push");
+    c.value = "edited";
+    fireEvent.blur(c);
+    expect(set).toHaveBeenCalledWith(["on", "push"], "edited");
+    const ic = screen.getByLabelText("t comment") as HTMLTextAreaElement;
+    ic.value = "target";
+    fireEvent.blur(ic);
+    expect(set).toHaveBeenLastCalledWith(["on", "workflow_dispatch", "inputs", "t"], "target");
+  });
+});

@@ -3,12 +3,12 @@ import { X } from "lucide-react";
 import { Button, Input } from "@/components/ui";
 import { plural } from "@/lib/utils";
 import { validateWorkflow } from "@shared/yaml/validate";
-import { callRef, parseUses, parseWorkflow, type EditField, type JobInfo } from "@shared/yaml/workflow";
+import { callRef, getComment, parseUses, parseWorkflow, type EditField, type JobInfo } from "@shared/yaml/workflow";
 import { CI, fileKey, fileLayout, fileName, nodeId, splitNode } from "./model";
 import { blockReason, commitDraft, fieldsOf, readonlyFacts, splitFileKey } from "./properties-lib";
 import { useEditor, writableBranches, type EditorStore } from "./store";
 import { normalizeOn, runNameMissing, Triggers } from "./Triggers";
-import { caption, IconX, KV, moved, show, Small, Txt } from "./widgets";
+import { caption, Comment, IconX, KV, moved, show, Small, Txt } from "./widgets";
 
 /**
  * Right column of the editor (spec §6.4): the selected job (fields, needs, with/secrets or env/steps),
@@ -50,6 +50,7 @@ export function Properties({ store, canWrite, onDelete, owner = "", repo = "" }:
     <div className="flex flex-col">
       <Header title={job.id} sub={`${branch}: ${fileName(path)}`} />
       <div className="px-4 py-3.5 flex flex-col gap-3 text-[13px]">
+        <Comment label="Job comment" value={getComment(text, ["jobs", job.id])} disabled={readonly || !canWrite} onCommit={(v) => store.setComment(fk, ["jobs", job.id], v)} />
         {fieldsOf(job).map(({ field, value }) => (
           <Field key={field} id={id} field={field} value={value(job) ?? ""} blocked={blockReason(job, field, ctx)} store={store} list={field === "uses" ? "ci-refs" : undefined} />
         ))}
@@ -88,7 +89,13 @@ export function Properties({ store, canWrite, onDelete, owner = "", repo = "" }:
         ) : (
           <>
             <KV label="env" value={job.envMap} disabled={!!blockReason(job, "env", ctx)} onChange={(v) => store.setJobBlock(id, "env", v)} />
-            <Steps job={job} disabled={!!blockReason(job, "steps", ctx)} onChange={(v) => store.setJobBlock(id, "steps", v)} />
+            <Steps
+              job={job}
+              disabled={!!blockReason(job, "steps", ctx)}
+              onChange={(v) => store.setJobBlock(id, "steps", v)}
+              comment={(i) => getComment(text, ["jobs", job.id, "steps", i])}
+              setComment={(i, v) => store.setComment(fk, ["jobs", job.id, "steps", i], v)}
+            />
           </>
         )}
         {readonlyFacts(job).length > 0 && (
@@ -179,7 +186,7 @@ function Field({ id, field, value, blocked, store, list }: { id: string; field: 
 type Step = Record<string, unknown>;
 
 /** Steps list: name + run (multi-line) or uses + with; add (run / uses), delete, reorder. Other step keys are kept. */
-function Steps({ job, disabled, onChange }: { job: JobInfo; disabled: boolean; onChange: (steps: Step[]) => void }) {
+function Steps({ job, disabled, onChange, comment, setComment }: { job: JobInfo; disabled: boolean; onChange: (steps: Step[]) => void; comment: (i: number) => string | null; setComment: (i: number, v: string) => void }) {
   const steps = job.stepList ?? [];
   const put = (i: number, k: string, v: unknown) =>
     onChange(steps.map((s, j) => (j !== i ? s : Object.fromEntries(Object.entries({ ...s, [k]: v }).filter(([, x]) => x !== undefined && x !== "")))));
@@ -196,6 +203,7 @@ function Steps({ job, disabled, onChange }: { job: JobInfo; disabled: boolean; o
             <Small label={`Move step ${i + 1} down`} disabled={disabled || i === steps.length - 1} onClick={() => onChange(moved(steps, i, 1))}>↓</Small>
             <IconX label={`Remove step ${i + 1}`} disabled={disabled} onClick={() => onChange(steps.filter((_, j) => j !== i))} />
           </div>
+          <Comment label={`step ${i + 1} comment`} value={comment(i)} disabled={disabled} onCommit={(v) => setComment(i, v)} />
           {"uses" in s ? (
             <>
               <Txt aria-label={`step ${i + 1} uses`} placeholder="actions/checkout@v4" value={show(s.uses)} disabled={disabled} onCommit={(v) => put(i, "uses", v)} />
@@ -246,6 +254,10 @@ function FilePanel({ store, fk, text, jobs, readonly, canWrite, defaultBranch, c
         ) : p.ok ? (
           <>
             <label className="flex flex-col gap-1">
+              <span className={caption}>file comment</span>
+              <Comment label="File comment" value={getComment(text, [])} disabled={off} onCommit={(v) => store.setComment(fk, [], v)} />
+            </label>
+            <label className="flex flex-col gap-1">
               <span className={caption}>name</span>
               <Txt aria-label="Workflow name" value={p.name ?? ""} disabled={off || !!p.topLocked.name} title={p.topLocked.name} onCommit={(v) => store.setTopField(fk, "name", v)} />
             </label>
@@ -257,9 +269,8 @@ function FilePanel({ store, fk, text, jobs, readonly, canWrite, defaultBranch, c
             {p.onLocked ? (
               <span className="text-[12px] text-fg-subtle">{p.onLocked}: edit triggers in the YAML tab</span>
             ) : (
-              <Triggers on={p.on} disabled={off} onChange={(on) => store.setOn(fk, on)} />
+              <Triggers on={p.on} disabled={off} onChange={(on) => store.setOn(fk, on)} comments={{ get: (path) => getComment(text, path), set: (path, v) => store.setComment(fk, path, v) }} />
             )}
-            {p.onComments && !off && <span className="text-[11px] text-fg-subtle">Comments inside on: are dropped when triggers are edited here.</span>}
             {dispatchOffDefault && <span className="text-[11px] text-warn">Manual runs need this file on {defaultBranch} too.</span>}
           </>
         ) : null}

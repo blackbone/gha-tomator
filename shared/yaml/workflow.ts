@@ -2,7 +2,7 @@
  * Workflow YAML: read jobs with source ranges and patch the text in place.
  * Nothing is ever re-serialized: every edit replaces/inserts/removes a byte range of the original string.
  */
-import { Document as YDoc, isAlias, isMap, isScalar, isSeq, parseDocument, stringify, visit, type Document, type Node, type Pair, type YAMLMap } from "yaml";
+import { Document as YDoc, isAlias, isMap, isNode, isScalar, isSeq, parseDocument, stringify, visit, type Document, type Node, type Pair, type YAMLMap, type YAMLSeq } from "yaml";
 
 export type MatrixInfo = { kind: "static"; size: number } | { kind: "dynamic" } | null;
 export type JobInfo = {
@@ -34,7 +34,7 @@ export type EditField = "name" | "if" | "runs-on" | "timeout-minutes" | "uses" |
 export type BlockKey = "with" | "env" | "steps" | "secrets";
 export type TopField = "name" | "run-name";
 export type ParsedWorkflow =
-  | { ok: true; name?: string; jobs: JobInfo[]; on: unknown; runName?: string; /** why `on:` can't be edited from the panel */ onLocked?: string; onComments: boolean; topLocked: Partial<Record<TopField, string>> }
+  | { ok: true; name?: string; jobs: JobInfo[]; on: unknown; runName?: string; /** why `on:` can't be edited from the panel */ onLocked?: string; topLocked: Partial<Record<TopField, string>> }
   | { ok: false; error: string };
 
 const parse = (text: string) => parseDocument(text, { keepSourceTokens: true, uniqueKeys: false });
@@ -172,8 +172,7 @@ export function parseWorkflow(text: string): ParsedWorkflow {
     const r = lockReason(get(top, k)?.value);
     if (r) topLocked[k] = r;
   }
-  const onComments = !!onN?.range && /(^|\s)#/.test(text.slice(onN.range[0], onN.range[1]).replace(/(["'])(?:(?!\1).)*\1/g, ""));
-  return { ok: true, name: scalarStr(get(top, "name")?.value), jobs, on: (top.toJSON() as any)?.on, runName: scalarStr(get(top, "run-name")?.value), onLocked, onComments, topLocked };
+  return { ok: true, name: scalarStr(get(top, "name")?.value), jobs, on: (top.toJSON() as any)?.on, runName: scalarStr(get(top, "run-name")?.value), onLocked, topLocked };
 }
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -255,10 +254,69 @@ export function setField(text: string, id: string, field: EditField, value: stri
 
 export const JOB_ID = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
-/** YAML text of a value as a block at `ind` (flow style for lists of scalars), no trailing newline. Null renders as nothing (`key:`). */
+const created = new WeakSet<object>();
+const deepEq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Plain JS of a node, aliases/anchors already refused by the callers. */
+const js = (n: unknown) => (n && typeof n === "object" && "toJSON" in n ? (n as Node).toJSON() : n);
+
+/**
+ * Node for `value` that reuses the old node's parts: unchanged subtrees are kept as they are (style, quotes, comments),
+ * changed ones get the old comments; map entries match by key, list items by equal content first, then by index.
+ */
+export function mergeNode(doc: Document, old: unknown, value: unknown): Node {
+  if (isAlias(old)) old = undefined;
+  if (old && deepEq(js(old), value)) return old as Node;
+  // yaml puts comments above the first entry on the collection: move them to that entry so they travel with it
+  if ((isSeq(old) || isMap(old)) && !old.flow && old.commentBefore && old.items.length) {
+    const first = isSeq(old) ? (old.items[0] as Node) : ((old.items[0] as Pair<Node>).key as Node);
+    if (first && typeof first === "object") {
+      first.commentBefore = [old.commentBefore, first.commentBefore].filter(Boolean).join("\n");
+      old.commentBefore = undefined;
+    }
+  }
+  let n: Node;
+  if (isObj(value) && isMap(old)) {
+    const m = doc.createNode({}) as YAMLMap;
+    for (const [k, x] of Object.entries(value)) {
+      const op = get(old, k);
+      m.items.push(doc.createPair(op && isScalar(op.key) ? op.key : doc.createNode(k), mergeNode(doc, op?.value, x)) as never);
+    }
+    m.flow = old.flow && Object.values(value).every((x) => typeof x !== "object" || x === null);
+    n = m;
+  } else if (Array.isArray(value) && isSeq(old)) {
+    const olds = old.items.map(js);
+    const used = new Set<number>();
+    const pick = value.map((x) => {
+      const j = olds.findIndex((o, k) => !used.has(k) && deepEq(o, x));
+      if (j >= 0) used.add(j);
+      return j;
+    });
+    const seq = doc.createNode([]) as YAMLSeq;
+    seq.items = value.map((x, i) => {
+      let j = pick[i]!;
+      if (j < 0 && i < olds.length && !used.has(i) && !pick.includes(i)) used.add((j = i));
+      return mergeNode(doc, j >= 0 ? old.items[j] : undefined, x);
+    });
+    seq.flow = old.flow;
+    n = seq;
+  } else {
+    n = doc.createNode(value) as Node;
+    visit(n, { Seq: (_, q) => void created.add(q), Map: (_, q) => void created.add(q) });
+    if (isSeq(n) || isMap(n)) created.add(n);
+  }
+  if (old && typeof old === "object") {
+    const o = old as Node;
+    n.commentBefore = o.commentBefore;
+    n.comment = o.comment;
+    n.spaceBefore = o.spaceBefore;
+  }
+  return n;
+}
+
+/** YAML text of a value (or node) as a block at `ind` (new lists of scalars in flow style), no trailing newline. Null renders as nothing (`key:`). */
 export function dump(value: unknown, ind: string, step: string, eol = "\n"): string {
   const d = new YDoc(value);
-  visit(d, { Seq: (_, n) => void (n.items.every((x) => isScalar(x)) && (n.flow = true)) });
+  visit(d, { Seq: (_, n) => void ((created.has(n) || !isNode(value)) && n.items.every((x) => isScalar(x)) && (n.flow = true)) });
   return d
     .toString({ indent: step.length, lineWidth: 0, nullStr: "", flowCollectionPadding: false })
     .replace(/\n$/, "")
@@ -270,8 +328,10 @@ export function dump(value: unknown, ind: string, step: string, eol = "\n"): str
 const isEmptyColl = (v: unknown) => (Array.isArray(v) ? !v.length : isObj(v) && !Object.keys(v).length);
 /** `key: value` lines at `ind`: scalars and empty collections inline, others as an indented block. */
 function keyBlock(key: string, value: unknown, ind: string, step: string, eol: string) {
-  if (value === null) return `${ind}${key}:${eol}`;
-  if (typeof value !== "object" || isEmptyColl(value)) return `${ind}${key}: ${dump(value, "", step).trim()}${eol}`;
+  const v = js(value);
+  const n = isNode(value) ? value : null;
+  if (v === null && !n?.comment && !n?.commentBefore) return `${ind}${key}:${eol}`;
+  if ((typeof v !== "object" || v === null || isEmptyColl(v)) && !n?.commentBefore) return `${ind}${key}: ${dump(value, "", step).trim()}${eol}`;
   return `${ind}${key}:${eol}${dump(value, ind + step, step, eol)}${eol}`;
 }
 
@@ -290,18 +350,30 @@ function stepOf(text: string, m: YAMLMap): string {
  * Replace the value of `key` in block mapping `m` (whole lines of the pair), insert it when missing
  * (before `before` when given and present, else after the last key), or remove it when `value` is undefined.
  */
-function setPair(text: string, m: YAMLMap, key: string, value: unknown, step: string, before?: string): string {
+function setPair(text: string, m: YAMLMap, key: string, value: unknown, step: string, before?: string, doc?: Document): string {
   if (m.flow) throw new PatchError(`flow-style mapping: edit in the YAML tab`);
   const eol = eolOf(text);
   const pair = get(m, key);
   if (pair) {
     if (value === undefined) return removePair(text, pair);
+    // `key: # comment` on the key line stays there
+    const keyLine = text.slice(pair.key!.range![1], lineEndIncl(text, pair.key!.range![1])).replace(/\r?\n$/, "");
+    const kc = /^\s*:\s*(#.*)$/.exec(keyLine)?.[1];
+    if (doc) {
+      const old = pair.value as Node | null;
+      if (kc && old?.commentBefore) {
+        const [firstLine, ...rest] = old.commentBefore.split("\n");
+        if (`#${firstLine}` === kc) old.commentBefore = rest.join("\n") || undefined;
+      }
+      value = mergeNode(doc, pair.value, value);
+    }
     const from = lineStart(text, pair.key!.range![0]);
     const ind = text.slice(from, pair.key!.range![0]);
     if (ind.trim()) throw new PatchError(`unexpected layout of ${key}: edit in the YAML tab`);
     let end = pair.value?.range ? pair.value.range[1] : pair.key!.range![1];
     while (end > from && /\s/.test(text[end - 1]!)) end--;
-    return splice(text, from, lineEndIncl(text, end), keyBlock(key, value, ind, step, eol));
+    const block = keyBlock(key, value, ind, step, eol);
+    return splice(text, from, lineEndIncl(text, end), kc && /^[^\n]*:\r?\n/.test(block.slice(ind.length)) ? block.replace(/:(\r?\n)/, `: ${kc}$1`) : block);
   }
   if (value === undefined) return text;
   const items = m.items as Pair<Node, Node>[];
@@ -326,12 +398,12 @@ function topMap(text: string) {
   const err = docErrors(doc);
   if (err) throw new PatchError(`YAML error: ${err}`);
   if (!isMap(doc.contents)) throw new PatchError("top level is not a mapping");
-  return doc.contents;
+  return { top: doc.contents, doc };
 }
 
 /** Top-level `name` / `run-name`: scalar edit, insert before `on:`, or remove when empty. */
 export function setTopField(text: string, key: TopField, value: string): string {
-  const top = topMap(text);
+  const { top } = topMap(text);
   const pair = get(top, key);
   const v = value.trim();
   if (pair) {
@@ -348,19 +420,19 @@ export function setTopField(text: string, key: TopField, value: string): string 
 
 /** Replace the whole `on:` value (triggers panel). */
 export function setOn(text: string, on: unknown): string {
-  const top = topMap(text);
+  const { top, doc } = topMap(text);
   const pair = get(top, "on");
   if (pair?.value && (isAlias(pair.value) || hasAlias(pair.value))) throw new PatchError("on: uses an alias or anchor: edit in the YAML tab");
-  return setPair(text, top, "on", on, stepOf(text, top), "jobs");
+  return setPair(text, top, "on", on, stepOf(text, top), "jobs", doc);
 }
 
 /** Replace (or insert / remove with undefined) a structured job key: `with`, `env`, `steps`, `secrets`. */
 export function setJobBlock(text: string, id: string, key: BlockKey, value: unknown): string {
-  const { job, jm } = jobCtx(text, id);
+  const { job, jm, doc } = jobCtx(text, id);
   const cur = get(job, key)?.value;
   if (cur && (isAlias(cur) || hasAlias(cur))) throw new PatchError(`${key} of ${id} uses an alias or anchor: edit in the YAML tab`);
   if (value !== undefined && isEmptyColl(value) && key !== "steps") value = undefined;
-  return setPair(text, job, key, value, stepOf(text, jm));
+  return setPair(text, job, key, value, stepOf(text, jm), undefined, doc);
 }
 
 export type NewJob = { runsOn?: string; uses?: string };
@@ -463,4 +535,82 @@ export function entryTemplate(name: string, branch: string, uses: string | null,
   const on = manual ? "  workflow_dispatch:\n" : `  push:\n    branches: [${fmtScalar(branch)}]\n  pull_request:\n    branches: [${fmtScalar(branch)}]\n`;
   const job = uses ? `  ci:\n    uses: ${fmtScalar(uses)}\n    secrets: inherit\n` : `  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "TODO ci"\n`;
   return `name: ${fmtScalar(name)}\non:\n${on}jobs:\n${job}`;
+}
+
+/** Path to a commentable item: [] = file, ["jobs", id], ["jobs", id, "steps", i], ["on", event], ["on", ev, "inputs", name]. */
+export type CommentPath = (string | number)[];
+
+/** Start of the line that holds the item at `path` (for a list item: its `-`); null when not found or in flow style. */
+function itemLine(text: string, path: CommentPath): number | null {
+  const doc = parse(text);
+  if (docErrors(doc)) return null;
+  let node: unknown = doc.contents;
+  for (let i = 0; i < path.length; i++) {
+    const seg = path[i]!;
+    let at: number | undefined;
+    if (typeof seg === "string") {
+      if (!isMap(node) || node.flow) return null;
+      const p = get(node, seg);
+      if (!p?.key?.range) return null;
+      at = p.key.range[0];
+      node = p.value;
+    } else {
+      if (!isSeq(node) || node.flow) return null;
+      const it = node.items[seg] as Node | undefined;
+      if (!it?.range) return null;
+      at = it.range[0];
+      // back over spaces/newlines to the item's `-`
+      let k = at - 1;
+      while (k >= 0 && /\s/.test(text[k]!)) k--;
+      if (text[k] === "-") at = k;
+      node = it;
+    }
+    if (i === path.length - 1) return lineStart(text, at);
+  }
+  return null;
+}
+
+/** Comment lines right above `from` with the same indent as its line: [start, end) and their texts without `# `. */
+function commentAbove(text: string, from: number, top: boolean) {
+  const ind = top ? "" : /^[ \t]*/.exec(text.slice(from))![0];
+  let start = from;
+  const lines: string[] = [];
+  if (top) {
+    // file comment: the comment lines at the very top
+    let at = 0;
+    for (;;) {
+      const end = lineEndIncl(text, at);
+      const l = text.slice(at, end).replace(/\r?\n$/, "");
+      if (at >= text.length || !/^#/.test(l)) break;
+      lines.push(l.replace(/^# ?/, ""));
+      at = end;
+    }
+    return { start: 0, end: at, lines, ind };
+  }
+  while (start > 0) {
+    const prev = lineStart(text, start - 1);
+    const l = text.slice(prev, start).replace(/\r?\n$/, "");
+    if (!l.startsWith(ind + "#") || /^\s/.test(l.slice(ind.length))) break;
+    lines.unshift(l.slice(ind.length).replace(/^# ?/, ""));
+    start = prev;
+  }
+  return { start, end: from, lines, ind };
+}
+
+/** The comment of an item (lines above it), or of the file for `[]`. Null when the item can't be commented here. */
+export function getComment(text: string, path: CommentPath): string | null {
+  if (!path.length) return commentAbove(text, 0, true).lines.join("\n");
+  const at = itemLine(text, path);
+  return at === null ? null : commentAbove(text, at, false).lines.join("\n");
+}
+
+/** Replace the comment lines above an item (or at the top of the file); empty removes them. */
+export function setComment(text: string, path: CommentPath, comment: string): string {
+  const at = path.length ? itemLine(text, path) : 0;
+  if (at === null) throw new PatchError("can't comment this item: edit in the YAML tab");
+  const c = commentAbove(text, at, !path.length);
+  const eol = eolOf(text);
+  const body = comment.replace(/\s+$/, "");
+  const out = body ? body.split(/\r?\n/).map((l) => `${c.ind}#${l ? " " + l : ""}`).join(eol) + eol : "";
+  return splice(text, c.start, c.end, out);
 }

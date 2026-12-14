@@ -301,6 +301,10 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     setTopField(fk: string, key: wf.TopField, value: string): OpResult {
       return patch(fk, (text) => wf.setTopField(text, key, value));
     },
+    /** Comment lines above an item (`[]` = top of the file). */
+    setComment(fk: string, path: wf.CommentPath, comment: string): OpResult {
+      return patch(fk, (text) => wf.setComment(text, path, comment));
+    },
     setOn(fk: string, on: unknown): OpResult {
       return patch(fk, (text) => wf.setOn(text, on));
     },

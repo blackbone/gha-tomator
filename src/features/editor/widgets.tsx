@@ -94,3 +94,9 @@ export const moved = <T,>(xs: T[], i: number, d: number) => {
   [out[i], out[j]] = [out[j]!, out[i]!];
   return out;
 };
+
+/** Comment of a YAML item, edited as plain lines (written as `# …` above it). Hidden when the item can't carry one (`value` null). */
+export function Comment({ value, onCommit, disabled, label = "comment" }: { value: string | null; onCommit: (v: string) => void; disabled?: boolean; label?: string }) {
+  if (value === null) return null;
+  return <Txt multiline aria-label={label} placeholder="# comment" className="text-fg-muted italic min-h-0" value={value} disabled={disabled} onCommit={(v) => onCommit(v.trim())} />;
+}

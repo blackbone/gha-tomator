@@ -285,6 +285,10 @@ Job panel (job selected):
 - `runs-on` job: `env` key/value table; steps list: each step shows `name` and `run` (multi-line) or `uses` + `with` table; add step (run / uses), delete, move up/down. Other step keys (`id`, `if`, `env`, `shell`, `working-directory`, `continue-on-error`) are kept as is.
 - Read-only facts: matrix, concurrency, permissions ("edit in the YAML tab").
 
+Comments:
+- Panel edits keep YAML comments: unchanged values keep their bytes and comments; a changed value keeps the comments above and after it; list items (steps) carry their comments when reordered; `key: # comment` stays on the key line.
+- Editable comment (lines `# …` right above the item, same indent) for the file (top of file), each job, step, trigger event and input. Empty text removes the lines.
+
 Toolbar: "+ Workflow", "+ Job", "Delete job", "Auto layout", "Pin layout". A disabled button shows its reason next to it, not only in a tooltip (e.g. "+ Job: add a workflow first").
 
 Empty states:
@@ -301,7 +305,7 @@ Empty states:
 - Paths: `.github/workflows/*.yml|*.yaml` on any writable branch, `.github/ci-graph.json` only in `ci`. One commit can add, change and delete several files.
 - Atomic HEAD check per branch: the commit is created against the expected HEAD of that branch (`baseHead`). If the branch has moved, the whole write is rejected. Writes to different branches are independent: there is no cross-branch atomicity, so the Publish screen writes them one by one and shows each result.
 - Before writing: validation (YAML parse, workflow schema, acyclic `needs`, `needs` references existing jobs). Errors block the write.
-- The source text is patched in place, by YAML node ranges. The file is never regenerated from the graph. Structured panel edits (triggers, inputs, `with`, `env`, steps) replace only the value of the edited key, serialized with the file's indentation; the rest of the file stays byte-for-byte.
+- The source text is patched in place, by YAML node ranges. The file is never regenerated from the graph. Structured panel edits (triggers, inputs, `with`, `env`, steps) replace only the value of the edited key, serialized with the file's indentation and reusing the unchanged YAML nodes (with their comments and quoting); the rest of the file stays byte-for-byte.
 
 ### 7.2 What the editor changes
 
@@ -310,11 +314,12 @@ Empty states:
 | New workflow file | yes | template (§6.4), whole new file |
 | Delete workflow file | yes | file deletion in the commit |
 | `name`, `run-name` (top level) | yes | scalar value only |
-| `on` | yes, triggers panel | the `on:` value is replaced as a whole (comments inside it are lost; a warning says so when it has any) |
+| `on` | yes, triggers panel | the `on:` value is rebuilt from the panel, reusing unchanged nodes and their comments |
+| Comments above file / job / step / event / input | yes | the comment lines above the item are replaced |
 | `jobs.<id>.needs` | yes, via arrows | replace the value or insert/remove the `needs:` line |
 | `jobs.<id>.name`, `if`, `runs-on`, `timeout-minutes`, `uses`, `environment` | yes | scalar only |
 | `jobs.<id>.with`, `env`, `secrets: inherit` | yes | the value of that key is replaced |
-| `jobs.<id>.steps` | yes, steps list | the `steps:` value is replaced; unknown step keys are kept |
+| `jobs.<id>.steps` | yes, steps list | the `steps:` value is rebuilt, unknown step keys and comments are kept |
 | New job | yes | insert a block at the end of `jobs:` (`runs-on` or `uses` kind) |
 | Delete job | yes | remove the range + clean up `needs` |
 | `.github/ci-graph.json` | yes | layout, written whole |
@@ -369,7 +374,7 @@ If a value is defined via alias/anchor/merge key, or in a flow style that can't 
 | A10 | Adding a job changes only the inserted block in the diff; deleting changes only the job's range and `needs` of referencing jobs. |
 | A11 | The graph shows all `ci` files and calls from entry files. |
 | A12 | A new repo with an empty `ci`: a reusable workflow and an entry point calling it are created from the UI only, published (ci commit + entry branch commit or PR), and the entry point runs. |
-| A13 | Editing triggers or inputs changes only the `on:` value in the diff; adding a step changes only `steps:` of that job. |
+| A13 | Editing triggers or inputs changes only the `on:` value in the diff; adding a step changes only `steps:` of that job. Comments in those values survive the edit. |
 | A14 | Publishing `ci` keeps unpublished entry branch edits, and the reverse. A stale entry branch is rejected like a stale `ci`. |
 | A15 | The server refuses a write to any branch other than `ci`, the default branch and `release`, and `ci-graph.json` outside `ci`. |
 

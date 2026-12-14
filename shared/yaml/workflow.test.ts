@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addJob, deleteJob, entryTemplate, parseWorkflow, reusableTemplate, setField, setJobBlock, setNeeds, setOn, setTopField } from "./workflow";
+import { addJob, deleteJob, entryTemplate, getComment, parseWorkflow, setComment, reusableTemplate, setField, setJobBlock, setNeeds, setOn, setTopField } from "./workflow";
 import { validateWorkflow, cycleIfConnect } from "./validate";
 
 const FIX = `# top comment
@@ -207,5 +207,54 @@ jobs:
     expect(validateWorkflow("a.yml", reusableTemplate("build"))).toEqual([]);
     expect(validateWorkflow("b.yml", entryTemplate("checks", "master", "o/r/.github/workflows/a.yml@ci", false))).toEqual([]);
     expect(validateWorkflow("b.yml", entryTemplate("build", "master", null, true))).toEqual([]);
+  });
+});
+
+describe("comments", () => {
+  const W = `# file comment
+# second
+name: x
+on: # triggers
+  # on push
+  push:
+    branches: [master] # main only
+  # manual
+  workflow_dispatch:
+    inputs:
+      # what to build
+      target: { type: string }
+jobs:
+  # the build
+  a:
+    runs-on: u
+    env:
+      # a key
+      K: v # inline
+    steps:
+      # checkout
+      - uses: actions/checkout@v4
+      # build it
+      - run: make
+`;
+  it("panel edits keep comments of the parts that stay", () => {
+    const on = setOn(W, { push: { branches: ["master", "release"] }, workflow_dispatch: { inputs: { target: { type: "string" }, debug: { type: "boolean" } } } });
+    for (const c of ["# on push", "# manual", "# what to build"]) expect(on).toContain(c);
+    const st = setJobBlock(W, "a", "steps", [{ run: "make" }, { uses: "actions/checkout@v4" }, { run: "test" }]);
+    expect(st).toContain("# build it\n      - run: make\n      # checkout\n      - uses: actions/checkout@v4\n      - run: test\n");
+    const env = setJobBlock(W, "a", "env", { K: "v", L: "w" });
+    expect(env).toContain("      # a key\n      K: v # inline\n      L: w\n");
+  });
+  it("reads and writes comments of the file, jobs, steps, events and inputs", () => {
+    expect(getComment(W, [])).toBe("file comment\nsecond");
+    expect(getComment(W, ["jobs", "a"])).toBe("the build");
+    expect(getComment(W, ["jobs", "a", "steps", 1])).toBe("build it");
+    expect(getComment(W, ["on", "workflow_dispatch"])).toBe("manual");
+    expect(getComment(W, ["on", "workflow_dispatch", "inputs", "target"])).toBe("what to build");
+    expect(getComment(W, ["jobs", "nope"])).toBeNull();
+    expect(setComment(W, ["jobs", "a"], "line 1\nline 2")).toContain("  # line 1\n  # line 2\n  a:\n");
+    expect(setComment(W, ["jobs", "a", "steps", 0], "")).toContain("    steps:\n      - uses: actions/checkout@v4\n");
+    expect(setComment(W, [], "only")).toMatch(/^# only\nname: x\n/);
+    expect(setComment(W, ["on", "push"], "new")).toContain("on: # triggers\n  # new\n  push:");
+    expect(setComment("jobs:\n  a:\n    runs-on: u\n", ["jobs", "a"], "c")).toBe("jobs:\n  # c\n  a:\n    runs-on: u\n");
   });
 });

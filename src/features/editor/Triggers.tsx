@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { Button, Input, Select } from "@/components/ui";
-import { caption, IconX, moved, show, Small, Txt, typed } from "./widgets";
+import { caption, Comment, IconX, moved, show, Small, Txt, typed } from "./widgets";
+
+/** Read / write the comment above `["on", …path]`; absent when comments aren't editable here. */
+export type Comments = { get: (path: (string | number)[]) => string | null; set: (path: (string | number)[], v: string) => void };
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === "object" && !Array.isArray(x);
@@ -36,7 +39,7 @@ export function runNameMissing(on: unknown, runName?: string): string[] {
 }
 
 /** Triggers panel of a workflow file (spec §6.4): a toggle per common event with its settings, other events read-only. */
-export function Triggers({ on, onChange, disabled }: { on: unknown; onChange: (on: Obj) => void; disabled?: boolean }) {
+export function Triggers({ on, onChange, disabled, comments }: { on: unknown; onChange: (on: Obj) => void; disabled?: boolean; comments?: Comments }) {
   const o = normalizeOn(on);
   const others = Object.keys(o).filter((k) => !(EVENTS as readonly string[]).includes(k));
   const set = (ev: string, cfg: unknown) => onChange({ ...o, [ev]: cfg });
@@ -56,6 +59,7 @@ export function Triggers({ on, onChange, disabled }: { on: unknown; onChange: (o
               <input type="checkbox" checked={active} disabled={disabled} onChange={(e) => toggle(ev, e.target.checked)} />
               {ev}
             </label>
+            {active && comments && <Comment label={`${ev} comment`} value={comments.get(["on", ev])} disabled={disabled} onCommit={(v) => comments.set(["on", ev], v)} />}
             {active && FILTERS[ev]?.map((k) => (
               <div key={k} className="grid grid-cols-[64px_1fr] items-center gap-1">
                 <span className="text-[11px] text-fg-subtle">{k}</span>
@@ -72,7 +76,7 @@ export function Triggers({ on, onChange, disabled }: { on: unknown; onChange: (o
               />
             )}
             {active && (ev === "workflow_dispatch" || ev === "workflow_call") && (
-              <Inputs types={ev === "workflow_call" ? CALL_TYPES : DISPATCH_TYPES} value={isObj(cfg) && isObj(cfg.inputs) ? cfg.inputs : {}} disabled={disabled} onChange={(inputs) => set(ev, setKey(cfg, "inputs", inputs))} max={ev === "workflow_dispatch" ? 25 : undefined} />
+              <Inputs ev={ev} comments={comments} types={ev === "workflow_call" ? CALL_TYPES : DISPATCH_TYPES} value={isObj(cfg) && isObj(cfg.inputs) ? cfg.inputs : {}} disabled={disabled} onChange={(inputs) => set(ev, setKey(cfg, "inputs", inputs))} max={ev === "workflow_dispatch" ? 25 : undefined} />
             )}
           </div>
         );
@@ -83,7 +87,7 @@ export function Triggers({ on, onChange, disabled }: { on: unknown; onChange: (o
 }
 
 /** Inputs table of `workflow_dispatch` / `workflow_call`: name, type, required, default, description, options (choice); add, delete, reorder. */
-function Inputs({ value, onChange, types, disabled, max }: { value: Obj; onChange: (v: Obj) => void; types: string[]; disabled?: boolean; max?: number }) {
+function Inputs({ ev, comments, value, onChange, types, disabled, max }: { ev: string; comments?: Comments; value: Obj; onChange: (v: Obj) => void; types: string[]; disabled?: boolean; max?: number }) {
   const [name, setName] = useState("");
   const rows = Object.entries(value);
   const put = (entries: [string, unknown][]) => onChange(Object.fromEntries(entries));
@@ -118,6 +122,7 @@ function Inputs({ value, onChange, types, disabled, max }: { value: Obj; onChang
               </label>
             </div>
             <Txt aria-label={`${k} default`} placeholder="default" value={show(cfg.default)} disabled={disabled} onCommit={(v) => upd(k, "default", v === "" ? undefined : type === "string" || type === "choice" ? v : typed(v))} />
+            {comments && <Comment label={`${k} comment`} value={comments.get(["on", ev, "inputs", k])} disabled={disabled} onCommit={(v) => comments.set(["on", ev, "inputs", k], v)} />}
             <Txt aria-label={`${k} description`} placeholder="description" value={show(cfg.description)} disabled={disabled} onCommit={(v) => upd(k, "description", v || undefined)} />
             {type === "choice" && <Txt aria-label={`${k} options`} placeholder="options: a, b, c" value={listOf(cfg.options)} disabled={disabled} onCommit={(v) => upd(k, "options", list(v))} />}
           </div>
