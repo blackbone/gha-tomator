@@ -29,6 +29,7 @@ const minus = (a: string[], b: string[]) => a.filter((x) => !b.includes(x));
 /** One file's summary: added/removed jobs and needs changes, or a generic fallback. */
 function summary(f: Changed): string {
   if (f.after === null) return `delete ${fileName(f.path)}`;
+  if (!f.before) return `add ${fileName(f.path)}`;
   const a = jobs(f.before), b = jobs(f.after);
   if (!a || !b) return `update ${fileName(f.path)}`;
   const added = minus([...b.keys()], [...a.keys()]), removed = minus([...a.keys()], [...b.keys()]);

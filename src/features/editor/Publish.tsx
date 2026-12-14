@@ -280,11 +280,11 @@ function BranchPublish({ branch, store, owner, repo, base, canWrite, busy, locke
               <fieldset className="border-0 p-0 m-0 flex flex-col gap-2">
                 <legend className="sr-only">Where to write</legend>
                 <label className="flex items-start gap-2">
-                  <input type="radio" name="mode" checked={mode === "commit"} onChange={() => setMode("commit")} />
+                  <input type="radio" name={`mode-${branch}`} checked={mode === "commit"} onChange={() => setMode("commit")} />
                   <span>Commit to {CI} <span className="block text-[12px] text-fg-muted">atomic, if HEAD = <span className="mono">{short(baseHead, 7)}</span></span></span>
                 </label>
                 <label className="flex items-start gap-2">
-                  <input type="radio" name="mode" checked={mode === "pr"} onChange={() => setMode("pr")} />
+                  <input type="radio" name={`mode-${branch}`} checked={mode === "pr"} onChange={() => setMode("pr")} />
                   <span>Pull request to {CI} <span className="block text-[12px] text-fg-muted">branch <span className="mono">ci-edit/{login ?? "you"}-…</span></span></span>
                 </label>
               </fieldset>

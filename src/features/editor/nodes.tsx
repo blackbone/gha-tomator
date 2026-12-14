@@ -42,7 +42,7 @@ export function GroupNode({ data }: NodeProps<Node<GroupNodeData>>) {
       <div className="px-3 py-2 flex items-center gap-2 text-[12px] border-b border-border-soft">
         <span className={cn("rounded px-1.5 border text-[11px]", data.readonly ? "border-border text-fg-muted" : "border-accent/60 text-accent")}>{data.branch}</span>
         <span className="mono font-semibold truncate">{data.label}</span>
-        {data.readonly ? <span className="text-fg-subtle">read-only</span> : data.entry && <span className="text-fg-subtle">entry point</span>}
+        {data.readonly ? <span className="text-fg-subtle shrink-0 whitespace-nowrap">read-only</span> : data.entry && <span className="text-fg-subtle shrink-0 whitespace-nowrap">entry point</span>}
       </div>
       {data.error && <div className="px-3 py-2 text-[12px] text-bad">YAML error: {data.error}</div>}
       {!data.error && !data.jobs && <div className="px-3 py-2 text-[12px] text-fg-subtle">no jobs{!data.readonly && ": select this file and use + Job"}</div>}

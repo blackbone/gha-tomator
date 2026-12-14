@@ -2,7 +2,7 @@
  * Workflow YAML: read jobs with source ranges and patch the text in place.
  * Nothing is ever re-serialized: every edit replaces/inserts/removes a byte range of the original string.
  */
-import { Document as YDoc, isAlias, isMap, isNode, isScalar, isSeq, parseDocument, stringify, visit, type Document, type Node, type Pair, type YAMLMap, type YAMLSeq } from "yaml";
+import { Document as YDoc, YAMLMap as YMap, isAlias, isMap, isNode, isScalar, isSeq, parseDocument, stringify, visit, type Document, type Node, type Pair, type YAMLMap, type YAMLSeq } from "yaml";
 
 export type MatrixInfo = { kind: "static"; size: number } | { kind: "dynamic" } | null;
 export type JobInfo = {
@@ -59,6 +59,8 @@ function jobsMap(doc: Document): YAMLMap | string {
   const j = get(doc.contents, "jobs");
   if (!j) return "no jobs:";
   if (isAlias(j.value)) return "jobs: is an alias";
+  // `jobs:` with nothing under it (e.g. the last job deleted): an empty mapping, + Job inserts after the key line
+  if (j.value == null || (isScalar(j.value) && (j.value.value == null || j.value.value === ""))) return new YMap();
   if (!isMap(j.value)) return "jobs: is not a mapping";
   return j.value;
 }

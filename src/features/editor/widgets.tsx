@@ -7,13 +7,13 @@ export const caption = "text-[12px] text-fg-muted";
 const area = "bg-bg border border-border text-fg rounded-md px-2.5 py-1.5 text-[12px] mono outline-none focus:border-accent resize-y w-full";
 
 /** Text input that commits on blur/Enter when changed, Escape reverts. Remounts on an outside change of `value`. */
-export function Txt({ value, onCommit, multiline, className, ...p }: { value: string; onCommit: (v: string) => void; multiline?: boolean; className?: string; placeholder?: string; disabled?: boolean; "aria-label"?: string; list?: string; title?: string }) {
+export function Txt({ value, onCommit, multiline, minRows = 2, className, ...p }: { value: string; onCommit: (v: string) => void; multiline?: boolean; minRows?: number; className?: string; placeholder?: string; disabled?: boolean; "aria-label"?: string; list?: string; title?: string }) {
   const commit = (el: HTMLInputElement | HTMLTextAreaElement) => {
     const v = multiline ? el.value : el.value.trim();
     if (v !== value) onCommit(v);
   };
   if (multiline)
-    return <textarea key={value} defaultValue={value} rows={Math.min(8, Math.max(2, value.split("\n").length))} className={cn(area, className)} onBlur={(e) => commit(e.currentTarget)} {...p} />;
+    return <textarea key={value} defaultValue={value} rows={Math.min(8, Math.max(minRows, value.split("\n").length))} className={cn(area, className)} onBlur={(e) => commit(e.currentTarget)} {...p} />;
   return (
     <Input
       key={value}
@@ -98,5 +98,5 @@ export const moved = <T,>(xs: T[], i: number, d: number) => {
 /** Comment of a YAML item, edited as plain lines (written as `# …` above it). Hidden when the item can't carry one (`value` null). */
 export function Comment({ value, onCommit, disabled, label = "comment" }: { value: string | null; onCommit: (v: string) => void; disabled?: boolean; label?: string }) {
   if (value === null) return null;
-  return <Txt multiline aria-label={label} placeholder="# comment" className="text-fg-muted italic min-h-0" value={value} disabled={disabled} onCommit={(v) => onCommit(v.trim())} />;
+  return <Txt multiline minRows={1} aria-label={label} placeholder="# comment" className="text-fg-muted italic min-h-0 py-1" value={value} disabled={disabled} onCommit={(v) => onCommit(v.trim())} />;
 }

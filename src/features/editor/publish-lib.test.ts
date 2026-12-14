@@ -64,7 +64,7 @@ describe("defaultMessage", () => {
       { path: P, before: WF, after: WF + "# c\n" },
       { path: ".github/ci-graph.json", before: null, after: "{}" },
       { path: ".github/workflows/same.yml", before: WF, after: WF },
-    ])).toBe("ci(build, ci-graph): build: update build.yml; ci-graph: update ci-graph.json");
+    ])).toBe("ci(build, ci-graph): build: update build.yml; ci-graph: add ci-graph.json");
   });
 });
 

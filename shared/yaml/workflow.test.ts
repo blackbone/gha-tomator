@@ -258,3 +258,15 @@ jobs:
     expect(setComment("jobs:\n  a:\n    runs-on: u\n", ["jobs", "a"], "c")).toBe("jobs:\n  # c\n  a:\n    runs-on: u\n");
   });
 });
+
+describe("empty jobs:", () => {
+  it("deleting the last job leaves a file that parses and takes a new job", () => {
+    const t = deleteJob(reusableTemplate("checks"), "build");
+    expect(t.endsWith("jobs:\n")).toBe(true);
+    expect(parseWorkflow(t)).toMatchObject({ ok: true, jobs: [] });
+    const t2 = addJob(t, "a");
+    expect(t2).toBe(t + '  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "TODO a"\n');
+    expect(validateWorkflow("x.yml", t2)).toEqual([]);
+    expect(addJob("on: push\njobs:", "a")).toBe('on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "TODO a"\n');
+  });
+});

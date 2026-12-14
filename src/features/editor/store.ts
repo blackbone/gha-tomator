@@ -336,8 +336,12 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
         persist();
         return r;
       }
-      // an edit of a deleted file is dropped: the deletion wins, restore brings back the upstream text
-      return writeText(fk, s.original[fk]!, { ...sel, deleted: new Set([...s.deleted, fk]) }, true);
+      // edits stay under the deletion: restore brings them back
+      s = { ...s, deleted: new Set([...s.deleted, fk]) };
+      rebaseClean(s.texts, s.original, s.deleted);
+      const r = succeed({ ...sel, restoredFromOlderBase: olderBranches().length > 0 });
+      persist();
+      return r;
     },
     restoreFile(fk: string): OpResult {
       if (!s.deleted.has(fk)) return succeed();

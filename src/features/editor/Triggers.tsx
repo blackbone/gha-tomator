@@ -18,6 +18,7 @@ export function normalizeOn(on: unknown): Obj {
 export const EVENTS = ["push", "pull_request", "workflow_dispatch", "workflow_call", "schedule"] as const;
 type Ev = (typeof EVENTS)[number];
 const FILTERS: Partial<Record<Ev, string[]>> = { push: ["branches", "tags", "paths"], pull_request: ["branches", "paths", "types"] };
+const HINT: Record<string, string> = { branches: "main, release/*", tags: "v*", paths: "src/**", types: "opened, synchronize" };
 export const DISPATCH_TYPES = ["string", "boolean", "choice", "number", "environment"];
 export const CALL_TYPES = ["string", "boolean", "number"];
 
@@ -63,7 +64,7 @@ export function Triggers({ on, onChange, disabled, comments }: { on: unknown; on
             {active && FILTERS[ev]?.map((k) => (
               <div key={k} className="grid grid-cols-[64px_1fr] items-center gap-1">
                 <span className="text-[11px] text-fg-subtle">{k}</span>
-                <Txt aria-label={`${ev} ${k}`} placeholder="a, b/*" value={listOf(isObj(cfg) ? cfg[k] : undefined)} disabled={disabled} onCommit={(v) => set(ev, setKey(cfg, k, list(v)))} />
+                <Txt aria-label={`${ev} ${k}`} placeholder={HINT[k]} value={listOf(isObj(cfg) ? cfg[k] : undefined)} disabled={disabled} onCommit={(v) => set(ev, setKey(cfg, k, list(v)))} />
               </div>
             ))}
             {active && ev === "schedule" && (
@@ -112,6 +113,7 @@ function Inputs({ ev, comments, value, onChange, types, disabled, max }: { ev: s
               <Small label={`Move ${k} down`} disabled={disabled || i === rows.length - 1} onClick={() => put(moved(rows, i, 1))}>↓</Small>
               <IconX label={`Remove input ${k}`} disabled={disabled} onClick={() => put(rows.filter(([kk]) => kk !== k))} />
             </div>
+            {comments && <Comment label={`${k} comment`} value={comments.get(["on", ev, "inputs", k])} disabled={disabled} onCommit={(v) => comments.set(["on", ev, "inputs", k], v)} />}
             <div className="flex items-center gap-1.5">
               <Select aria-label={`${k} type`} className="text-[12px] py-0.5" value={type} disabled={disabled} onChange={(e) => upd(k, "type", e.target.value)}>
                 {[...new Set([...types, type])].map((t) => <option key={t}>{t}</option>)}
@@ -122,7 +124,6 @@ function Inputs({ ev, comments, value, onChange, types, disabled, max }: { ev: s
               </label>
             </div>
             <Txt aria-label={`${k} default`} placeholder="default" value={show(cfg.default)} disabled={disabled} onCommit={(v) => upd(k, "default", v === "" ? undefined : type === "string" || type === "choice" ? v : typed(v))} />
-            {comments && <Comment label={`${k} comment`} value={comments.get(["on", ev, "inputs", k])} disabled={disabled} onCommit={(v) => comments.set(["on", ev, "inputs", k], v)} />}
             <Txt aria-label={`${k} description`} placeholder="description" value={show(cfg.description)} disabled={disabled} onCommit={(v) => upd(k, "description", v || undefined)} />
             {type === "choice" && <Txt aria-label={`${k} options`} placeholder="options: a, b, c" value={listOf(cfg.options)} disabled={disabled} onCommit={(v) => upd(k, "options", list(v))} />}
           </div>

@@ -477,6 +477,12 @@ describe("useEditor", () => {
       expect(s.setOn(M, {}).ok).toBe(false);
       s.restoreFile(M);
       expect(s.changedFiles()).toEqual([]);
+      // edits made before a delete come back with restore
+      s.setOn(M, { workflow_dispatch: null });
+      s.deleteFile(M);
+      expect(s.changedFiles()[0]!.after).toBeNull();
+      s.restoreFile(M);
+      expect(s.changedFiles()[0]!.after).toContain("workflow_dispatch");
     });
 
     it("persists new files and deletions with per-branch heads", () => {
