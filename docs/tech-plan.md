@@ -87,7 +87,7 @@ All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:o
 | `GET /api/r/:o/:r/commit/:ref` | `GET /repos/{o}/{r}/commits/{ref}` | ref → SHA |
 | `GET /api/r/:o/:r/runs?head_sha=&workflow=&branch=` | `GET /repos/{o}/{r}/actions/runs` | ETag |
 | `GET /api/r/:o/:r/runs/:id` | `.../actions/runs/{id}` + `/jobs` + `/artifacts` | one response, ETag per part |
-| `GET /api/r/:o/:r/runs/:id/result` | `.../runs/{id}/artifacts?name=result` → `.../artifacts/{aid}/zip` (redirect) | Worker unzips (fflate), returns `result.json` (≤ 64 KB). Cache-able per run once completed, still `private`. |
+| `GET /api/r/:o/:r/runs/:id/result?since=` | `.../runs/{id}/artifacts?name=result` → `.../artifacts/{aid}/zip` (redirect) | Worker unzips (fflate), returns `result.json` (≤ 64 KB). Cache-able per run once completed, still `private`. |
 | `GET /api/r/:o/:r/last-run` | `.../actions/runs?per_page=1` | for the repo list, called only for visible rows |
 | `GET /api/r/:o/:r/workflows` | `.../actions/workflows` | |
 | `GET /api/r/:o/:r/file?ref=&path=` | `GET /repos/{o}/{r}/contents/{path}?ref=` | raw text + blob SHA |
@@ -95,7 +95,12 @@ All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:o
 | `POST /api/r/:o/:r/dispatch` | `POST .../workflows/{id}/dispatches` | `X-GitHub-Api-Version: 2026-03-10`, returns `workflow_run_id` |
 | `POST /api/r/:o/:r/publish` | GraphQL `createCommitOnBranch` (+ REST `git/refs`, `pulls` for PR) | see §8 |
 
-ETag: the client keeps ETags per query key in memory and sends `If-None-Match`. The Worker forwards the header to GitHub and passes the 304 back. A 304 doesn't count against the primary rate limit.
+ETag: the client keeps ETags per request path, with the body they belong to, in memory and sends `If-None-Match`. The Worker forwards the header to GitHub and passes the 304 back. A 304 doesn't count against the primary rate limit.
+
+Run cache (keys in `src/api/types.ts`, `runKeys`):
+- `GET /runs/:id` carries a composite ETag: one upstream ETag per part (run, jobs, artifacts). All parts 304 → 304. Otherwise the Worker refetches the parts that answered 304 and returns a full `RunDetail`, unless the request has `X-Gk-Patch: 1` next to `If-None-Match`: then it returns a `RunDetailPatch` without the unchanged parts, and the client merges it over the body it holds for that ETag. The client sends the header only when it holds that body.
+- Results and artifacts belong to one attempt. GitHub lists the artifacts of every attempt of a run; one belongs to the current attempt when it was created at or after `run.run_started_at` (GitHub resets it on a re-run). The card lists only those artifacts. The result query is keyed by `owner/repo/id/run_attempt` and runs only when such a live `result` artifact is listed (or the list is full at 100). It sends `?since=<run_started_at>`, and the Worker returns `result.json` from the newest non-expired `result` artifact created at or after `since` (without `since`: of the whole run). A re-run (same `id`, higher `run_attempt`) never shows the previous attempt's result or artifacts, also when it uploads none.
+- The cache is per tab and in memory only: nothing is persisted or shared, and it is dropped when the session ends (401 or sign-out).
 
 ## 5. Sign-in and session
 
@@ -180,7 +185,7 @@ Input (Zod): `{ files: [{ path, content | null }], baseHead, mode: "commit" | "p
 1. Checks: each `path` ∈ `.github/workflows/*.y(a)ml` or `.github/ci-graph.json`, size ≤ limit, YAML parses, `needs` is acyclic. The target branch is computed on the server: `ci` or `ci-edit/<login>-<ts>`. The client never passes a ref.
 2. `mode=commit`: GraphQL `createCommitOnBranch` with `branch: ci`, `expectedHeadOid: baseHead`, `fileChanges.additions[{path, contents: base64}]` and `deletions[{path}]`, all files in one commit. If HEAD ≠ `baseHead`, GitHub rejects the mutation and the Worker returns `409 stale` with the current HEAD.
 3. Refused by branch rules → `409 protected`, the SPA offers a PR.
-4. `mode=pr`: `POST git/refs` creates `ci-edit/...` from `baseHead` → `createCommitOnBranch` into it → `POST pulls` with base `ci`. Response: PR URL.
+4. `mode=pr`: `POST git/refs` creates `ci-edit/...` from `baseHead` → `createCommitOnBranch` into it → `POST pulls` with base `ci`. Response: PR URL. A manual retry resumes instead of repeating: the Worker lists the user's own `ci-edit/<login>-<ts>` branches (all pages) and, for a tip commit authored by the user on `baseHead` with the same title and files, returns its open PR or opens the missing one; a branch of the user's still on `baseHead` is reused for the commit. After its own commit the Worker lists the branches again and opens the PR only on the earliest matching commit, so overlapping requests for one edit end with one PR. Nothing is retried automatically and no branch is deleted.
 5. Commits are signed by GitHub and authored by the user.
 
 Why not the Contents API `PUT`: it only checks the file's blob SHA, not the branch HEAD. The branch could have moved through other files (e.g. a script the workflow depends on). `expectedHeadOid` checks the whole branch.

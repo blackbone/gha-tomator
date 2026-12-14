@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { useMatch, useNavigate } from "react-router";
@@ -96,7 +96,7 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
           />
         </aside>
         <div className="relative">
-          <div className="absolute inset-0">
+          <div role="tabpanel" id="editor-view" aria-labelledby={`editor-tab-${view}`} className="absolute inset-0">
             {view === "graph" ? <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canWrite} /> : <Suspense fallback={<Empty>Loading YAML…</Empty>}><YamlPane store={store} canWrite={canWrite} /></Suspense>}
           </div>
           <ErrorBanner store={store} />
@@ -111,7 +111,22 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
 
 function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, onView }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish: () => void; view: View; onView: (v: View) => void }) {
   const hunks = useMemo(() => changed.reduce((n, f) => n + structuredPatch(f.path, f.path, f.before, f.after, "", "", { context: 0 }).hunks.length, 0), [changed]);
-  const tab = (v: View) => ({ role: "tab", "aria-selected": view === v, onClick: () => onView(v), className: cn("px-2.5 py-1 rounded text-[12px]", view === v ? "bg-muted text-fg" : "text-fg-muted hover:text-fg") });
+  const tab = (v: View) => ({
+    role: "tab",
+    id: `editor-tab-${v}`,
+    "aria-selected": view === v,
+    "aria-controls": "editor-view",
+    tabIndex: view === v ? 0 : -1,
+    onClick: () => onView(v),
+    // two tabs: either arrow moves to the other one, and selection follows focus
+    onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const other = (e.currentTarget.nextElementSibling ?? e.currentTarget.previousElementSibling) as HTMLElement;
+      other.focus();
+      other.click();
+    },
+    className: cn("px-2.5 py-1 rounded text-[12px]", view === v ? "bg-muted text-fg" : "text-fg-muted hover:text-fg"),
+  });
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-border-soft">
       <span className="text-[12px] text-fg-muted">Branch</span>

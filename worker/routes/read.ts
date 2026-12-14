@@ -3,6 +3,7 @@ import { unzipSync, strFromU8 } from "fflate";
 import { parse } from "yaml";
 import type { HonoEnv } from "../env";
 import { gh, ghError, ghFetch, GhError, ghParts, graphql, passthrough } from "../gh";
+import { ofAttempt, PATCH_HEADER, type RunDetailPatch } from "../../src/api/types";
 
 const q = (o: Record<string, string | number | undefined>) => {
   const s = new URLSearchParams();
@@ -16,6 +17,14 @@ const pickRun = (r: any) => ({
   actor: r.actor?.login, triggering_actor: r.triggering_actor?.login, head_commit: r.head_commit ? { message: r.head_commit.message, author: r.head_commit.author?.name } : null,
   referenced_workflows: (r.referenced_workflows ?? []).map((w: any) => ({ path: w.path, sha: w.sha, ref: w.ref })),
 });
+const pickJob = (j: any) => ({
+  id: j.id, name: j.name, status: j.status, conclusion: j.conclusion, started_at: j.started_at, completed_at: j.completed_at, html_url: j.html_url, workflow_sha: j.workflow_sha ?? null, runner_name: j.runner_name, labels: j.labels,
+  steps: (j.steps ?? []).map((s: any) => ({ number: s.number, name: s.name, status: s.status, conclusion: s.conclusion, started_at: s.started_at, completed_at: s.completed_at })),
+});
+const pickArtifact = (a: any) => ({ id: a.id, name: a.name, size_in_bytes: a.size_in_bytes, expired: a.expired, expires_at: a.expires_at, created_at: a.created_at });
+/** Newest live `result` artifact, created at or after `since` (the attempt's `run_started_at`) when given: a re-run adds one per attempt next to the older attempts' artifacts. */
+const newestResult = (arts: any[], since: string | undefined) =>
+  arts.reduce<any>((best, x) => (x.name === "result" && !x.expired && (since === undefined || ofAttempt(x, since)) && (!best || x.id > best.id) ? x : best), undefined);
 
 export const read = new Hono<HonoEnv>()
   .get("/me", async (c) => {
@@ -42,21 +51,26 @@ export const repo = new Hono<HonoEnv>()
     })))
   .get("/environments", (c) => passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/environments?per_page=100`, (j) => (j.environments ?? []).map((e: any) => e.name)))
   .get("/last-run", (c) => passthrough(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/actions/runs?per_page=1`, (j) => (j.workflow_runs[0] ? pickRun(j.workflow_runs[0]) : null)))
+  /**
+   * Run, jobs and artifacts behind one composite ETag. With `X-Gk-Patch: 1` (sent only next to If-None-Match, by a
+   * client that holds the body for it) a mixed 200/304 answers a `RunDetailPatch`: unchanged parts are left out.
+   */
   .get("/runs/:id{[0-9]+}", async (c) => {
     const base = `/repos/${c.req.param("o")}/${c.req.param("r")}/actions/runs/${c.req.param("id")}`;
-    const parts = await ghParts<[any, { jobs: any[] }, { artifacts: any[] }]>(c, [base, `${base}/jobs?per_page=100&filter=latest`, `${base}/artifacts?per_page=100`]);
+    const parts = await ghParts<[any, { jobs: any[] }, { artifacts: any[] }]>(c, [base, `${base}/jobs?per_page=100&filter=latest`, `${base}/artifacts?per_page=100`], c.req.header(PATCH_HEADER) === "1");
     if (!parts) return c.body(null, 304, { ETag: c.req.header("if-none-match")! });
     const [run, jobs, arts] = parts.data;
-    return c.json({
-      run: pickRun(run),
-      jobs: jobs.jobs.map((j: any) => ({ id: j.id, name: j.name, status: j.status, conclusion: j.conclusion, started_at: j.started_at, completed_at: j.completed_at, html_url: j.html_url, workflow_sha: j.workflow_sha ?? null, runner_name: j.runner_name, labels: j.labels, steps: (j.steps ?? []).map((s: any) => ({ number: s.number, name: s.name, status: s.status, conclusion: s.conclusion, started_at: s.started_at, completed_at: s.completed_at })) })),
-      artifacts: arts.artifacts.map((a: any) => ({ id: a.id, name: a.name, size_in_bytes: a.size_in_bytes, expired: a.expired, expires_at: a.expires_at, created_at: a.created_at })),
-    }, 200, parts.etag ? { ETag: parts.etag } : {});
+    const body: RunDetailPatch = {
+      ...(run && { run: pickRun(run) }),
+      ...(jobs && { jobs: jobs.jobs.map(pickJob) }),
+      ...(arts && { artifacts: arts.artifacts.map(pickArtifact) }),
+    };
+    return c.json(body, 200, parts.etag ? { ETag: parts.etag } : {});
   })
   .get("/runs/:id{[0-9]+}/result", async (c) => {
     const { o, r, id } = c.req.param() as { o: string; r: string; id: string };
     const arts = await gh<any>(c, `/repos/${o}/${r}/actions/runs/${id}/artifacts?name=result`);
-    const a = arts.artifacts.find((x: any) => x.name === "result" && !x.expired);
+    const a = newestResult(arts.artifacts, c.req.query("since"));
     if (!a) return c.json({ result: null });
     const z = await ghFetch(c, `/repos/${o}/${r}/actions/artifacts/${a.id}/zip`, { redirect: "manual" });
     const loc = z.headers.get("location");
