@@ -74,6 +74,18 @@ export const ci = new Hono<HonoEnv>()
     );
     return c.json(buildCiTree(d.repository));
   })
+  // Orphan `ci` branch: a tree with one placeholder, a root commit, then the ref; already there = done (a retry or another user won the race).
+  .post("/ci-branch", writeLimit, async (c) => {
+    const { o, r } = c.req.param() as { o: string; r: string };
+    const git = `/repos/${o}/${r}/git`;
+    const post = <T>(path: string, body: unknown) => gh<T>(c, `${git}/${path}`, { method: "POST", body: JSON.stringify(body) });
+    const tree = await post<{ sha: string }>("trees", { tree: [{ path: ".github/workflows/.gitkeep", mode: "100644", type: "blob", content: "" }] });
+    const commit = await post<{ sha: string }>("commits", { message: `Initialize ${CI} branch`, tree: tree.sha, parents: [] });
+    await post("refs", { ref: `refs/heads/${CI}`, sha: commit.sha }).catch((e) => {
+      if (!(e instanceof GhError && e.status === 422 && /already exists/i.test(e.message))) throw e;
+    });
+    return c.json({ ok: true });
+  })
   .post("/publish", writeLimit, async (c) => {
     const { o, r } = c.req.param() as { o: string; r: string };
     const p = PublishBody.safeParse(await c.req.json().catch(() => null));

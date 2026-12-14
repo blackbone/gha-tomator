@@ -66,6 +66,29 @@ describe("Editor", () => {
     expect(screen.queryByText("Publish…")).toBeNull();
   });
 
+  it("creates the missing ci branch, then opens the editor", async () => {
+    m.api.mockResolvedValueOnce(tree(null)).mockResolvedValueOnce({ ok: true });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Create ci branch" }));
+    expect(await screen.findByText("Publish…")).toBeTruthy();
+    expect(m.api).toHaveBeenCalledWith("/api/r/acme/app/ci-branch", { method: "POST" });
+  });
+
+  it("shows why the ci branch could not be created", async () => {
+    const { ApiError } = await import("@/api/client");
+    m.api.mockResolvedValueOnce(tree(null)).mockRejectedValueOnce(new ApiError(403, { message: "Resource not accessible" }));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Create ci branch" }));
+    expect(await screen.findByText(/Resource not accessible/)).toBeTruthy();
+  });
+
+  it("disables creating the ci branch without push permission", async () => {
+    m.repo = { ...writable, data: { permissions: { push: false } } };
+    m.api.mockResolvedValue(tree(null));
+    show();
+    expect((await screen.findByRole("button", { name: "Create ci branch" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("shows the repo request error instead of the permission banner", async () => {
     m.repo = { isPending: false, isError: true, error: new Error("boom") };
     show();

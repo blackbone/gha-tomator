@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState, type KeyboardEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { useMatch, useNavigate } from "react-router";
 import { structuredPatch } from "diff";
@@ -30,6 +30,8 @@ export function Editor() {
   // A snapshot per visit: no refetch while open (it would reload the store), no cache across visits (stale baseHead).
   const tree = useQuery({ queryKey: ["ci-tree", owner, repo], queryFn: () => api<CiTree>(`${base}/ci-tree`), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const canWrite = !!repoQ.data?.permissions?.push;
+  // returning the refetch keeps the button pending until the editor can open
+  const create = useMutation({ mutationFn: () => api(`${base}/ci-branch`, { method: "POST" }), retry: false, onSuccess: () => tree.refetch() });
 
   // a failed background refetch keeps the cached repo: only block when there is no repo data at all
   if (tree.isError || (repoQ.isError && !repoQ.data)) return <Page><Alert><ErrorText error={tree.error ?? repoQ.error} /></Alert></Page>;
@@ -42,6 +44,13 @@ export function Editor() {
           under <span className="mono">.github/workflows/</span>, called from thin entry points in <span className="mono">{tree.data.defaultBranch}</span> as{" "}
           <span className="mono">{`${owner}/${repo}/.github/workflows/<file>@${CI}`}</span>. Create the <span className="mono">{CI}</span> branch to start editing.
         </Alert>
+        {create.isError && <Alert><ErrorText error={create.error} /></Alert>}
+        <div className="flex items-center gap-3 mt-3">
+          <Button variant="primary" disabled={!canWrite || create.isPending} onClick={() => create.mutate()}>
+            {create.isPending ? "Creating…" : <>Create <span className="mono">{CI}</span> branch</>}
+          </Button>
+          {!canWrite && <span className="text-xs text-fg-muted">Write access required.</span>}
+        </div>
       </Page>
     );
   return (
