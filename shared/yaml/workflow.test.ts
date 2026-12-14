@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addJob, deleteJob, parseWorkflow, setField, setNeeds } from "./workflow";
+import { addJob, deleteJob, entryTemplate, parseWorkflow, reusableTemplate, setField, setJobBlock, setNeeds, setOn, setTopField } from "./workflow";
 import { validateWorkflow, cycleIfConnect } from "./validate";
 
 const FIX = `# top comment
@@ -161,5 +161,51 @@ describe("job lines", () => {
   it("gives each job key its 1-based line, CRLF and non-mapping jobs included", () => {
     expect(lines("on: push\njobs:\n  a:\n    runs-on: x\n\n  # c\n  b:\n    runs-on: x\n")).toEqual([["a", 3], ["b", 7]]);
     expect(lines("on: push\r\njobs:\r\n  a:\r\n    runs-on: x\r\n  b: 1\r\n")).toEqual([["a", 3], ["b", 5]]);
+  });
+});
+
+describe("panel edits", () => {
+  const W = `name: x # keep
+on:
+  push: { branches: [master] }
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo a
+  b:
+    uses: o/r/.github/workflows/x.yml@ci
+    with:
+      t: 1
+`;
+  it("setOn replaces only the on value", () => {
+    const out = setOn(W, { push: { branches: ["master", "release"] }, workflow_dispatch: { inputs: { t: { type: "string", required: true } } } });
+    expect(out).toBe(W.replace("  push: { branches: [master] }\n", "  push:\n    branches: [master, release]\n  workflow_dispatch:\n    inputs:\n      t:\n        type: string\n        required: true\n"));
+    expect(setOn(W, { workflow_call: null })).toContain("on:\n  workflow_call:\njobs:");
+  });
+  it("setOn inserts before jobs when missing", () => {
+    expect(setOn("name: x\njobs:\n  a:\n    runs-on: u\n", { workflow_dispatch: null })).toBe("name: x\non:\n  workflow_dispatch:\njobs:\n  a:\n    runs-on: u\n");
+  });
+  it("setTopField edits, inserts and removes", () => {
+    expect(setTopField(W, "name", "y")).toBe(W.replace("name: x", "name: y"));
+    expect(setTopField(W, "run-name", "r ${{ inputs.t }}")).toContain("run-name: r ${{ inputs.t }}\njobs:");
+    expect(setTopField(W, "name", "")).toBe(W.replace("name: x # keep\n", ""));
+  });
+  it("setJobBlock replaces with, steps and env", () => {
+    expect(setJobBlock(W, "b", "with", { t: 2, u: "v" })).toBe(W.replace("      t: 1\n", "      t: 2\n      u: v\n"));
+    expect(setJobBlock(W, "b", "with", {})).toBe(W.replace("    with:\n      t: 1\n", ""));
+    expect(setJobBlock(W, "a", "steps", [{ run: "echo a" }, { name: "b", run: "x\ny\n" }])).toContain("    steps:\n      - run: echo a\n      - name: b\n        run: |\n          x\n          y\n  b:");
+    expect(setJobBlock(W, "a", "env", { K: "v" })).toContain("      - run: echo a\n    env:\n      K: v\n  b:");
+    const out = setJobBlock(W, "b", "secrets", undefined);
+    expect(out).toBe(W);
+    expect(parseWorkflow(setJobBlock(W, "b", "secrets", "inherit")).ok && (parseWorkflow(setJobBlock(W, "b", "secrets", "inherit")) as any).jobs[1].secretsInherit).toBe(true);
+  });
+  it("addJob of uses kind", () => {
+    expect(addJob(W, "c", { uses: "o/r/.github/workflows/y.yml@ci" })).toContain("  c:\n    uses: o/r/.github/workflows/y.yml@ci\n    secrets: inherit\n");
+  });
+  it("templates validate", () => {
+    expect(validateWorkflow("a.yml", reusableTemplate("build"))).toEqual([]);
+    expect(validateWorkflow("b.yml", entryTemplate("checks", "master", "o/r/.github/workflows/a.yml@ci", false))).toEqual([]);
+    expect(validateWorkflow("b.yml", entryTemplate("build", "master", null, true))).toEqual([]);
   });
 });

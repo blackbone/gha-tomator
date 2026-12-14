@@ -44,7 +44,7 @@ export const serializeLayout = (l: Layout) =>
   JSON.stringify(l, (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(byKey)) : v), 2) + "\n";
 
 export type JobNodeData = { job: JobInfo; fk: string; readonly: boolean; highlight?: boolean; issue?: string };
-export type GroupNodeData = { label: string; branch: string; readonly: boolean; error?: string; jobs: number };
+export type GroupNodeData = { label: string; branch: string; readonly: boolean; entry?: boolean; error?: string; jobs: number };
 
 /** Job node size. */
 export const NW = 220, NH = 72;
@@ -77,7 +77,8 @@ export function fileLayout(text: string): FileLayout {
   return out;
 }
 
-export function buildGraph(files: (CiFile & { text: string })[], layout: Layout | null, owner: string, repo: string, highlight: Set<string>, canWrite: boolean) {
+/** `writable`: branches whose files can be edited (ci plus the existing default/release); others are drawn read-only. */
+export function buildGraph(files: (CiFile & { text: string })[], layout: Layout | null, owner: string, repo: string, highlight: Set<string>, canWrite: boolean, writable: Set<string> = new Set([CI])) {
   const nodes: Node[] = [];
   const edges: Edge[] = [];
   const order = [...files].sort((a, b) => Number(a.branch === CI) - Number(b.branch === CI) || a.branch.localeCompare(b.branch) || a.path.localeCompare(b.path));
@@ -92,7 +93,7 @@ export function buildGraph(files: (CiFile & { text: string })[], layout: Layout 
   for (const f of order) {
     const fk = fileKey(f);
     const entry = f.branch !== CI;
-    const readonly = entry || !canWrite; // jobs and arrows are editable only in ci files with push permission
+    const readonly = !writable.has(f.branch) || !canWrite; // jobs and arrows are editable only in writable branches with push permission
     const p = fileLayout(f.text);
     const r: "entry" | "ci" = entry ? "entry" : "ci";
     if (row !== r) {
@@ -109,7 +110,7 @@ export function buildGraph(files: (CiFile & { text: string })[], layout: Layout 
     const gp = layout?.groups[fk] ?? { x: cx, y: rowY[r] };
     nodes.push({
       id: fk, type: "group", position: gp, selectable: false,
-      data: { label: f.path, branch: f.branch, readonly: entry, error: p.error, jobs: jobs.length } satisfies GroupNodeData,
+      data: { label: f.path, branch: f.branch, readonly: !writable.has(f.branch), entry, error: p.error, jobs: jobs.length } satisfies GroupNodeData,
       style: { width: w, height: h },
     });
     cx += w + GAP;

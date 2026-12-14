@@ -3,13 +3,17 @@ import type { CiTree, PublishBody } from "../shared/schemas";
 import { validateWorkflowFull } from "../shared/yaml/validate";
 
 export const CI = "ci";
-const PATH_OK = /^\.github\/workflows\/[\w.-]+\.ya?ml$|^\.github\/ci-graph\.json$/;
+const PATH_OK = /^\.github\/workflows\/[\w.-]+\.ya?ml$/;
+const LAYOUT = ".github/ci-graph.json";
+
+/** Branches the editor may write: ci, the default branch, release. */
+export const writableBranch = (branch: string, def: string) => branch === CI || branch === def || branch === "release";
 
 /** Allowlist + no duplicate paths. Returns the first problem or null. */
-export function validatePaths(paths: string[]): string | null {
+export function validatePaths(paths: string[], branch = CI): string | null {
   const seen = new Set<string>();
   for (const p of paths) {
-    if (!PATH_OK.test(p)) return `${p}: only .github/workflows/*.yml and .github/ci-graph.json in ${CI}`;
+    if (!PATH_OK.test(p) && !(branch === CI && p === LAYOUT)) return branch === CI ? `${p}: only .github/workflows/*.yml and ${LAYOUT} in ${CI}` : `${p}: only .github/workflows/*.yml in ${branch}`;
     if (seen.has(p)) return `${p}: duplicate path`;
     seen.add(p);
   }
@@ -101,14 +105,19 @@ const MAX_BLOB = 1_000_000;
 type GqlBlob = { oid: string; text: string | null; isBinary: boolean; isTruncated: boolean; byteSize: number };
 type Tree = { entries: { name: string; path: string; type: string; object?: GqlBlob | null }[] } | null;
 /** Shape of the `/ci-tree` GraphQL `repository` result. */
-export type CiTreeRepo = { defaultBranchRef: { name: string } | null; ciRef: { target: { oid: string } } | null; ci: Tree; layout: GqlBlob | null; release: Tree; def: Tree };
+type Ref = { target: { oid: string } } | null;
+export type CiTreeRepo = { defaultBranchRef: { name: string; target?: { oid: string } } | null; ciRef: Ref; releaseRef?: Ref; ci: Tree; layout: GqlBlob | null; release: Tree; def: Tree };
 
 const usable = (b: GqlBlob) => !b.isBinary && !b.isTruncated && b.byteSize <= MAX_BLOB && b.text != null;
 
 /** CiTree from the GraphQL result; binary, truncated or >1 MB blobs go to `skipped` as `branch:path`. */
 export function buildCiTree(repo: CiTreeRepo): CiTree {
   const def = repo.defaultBranchRef?.name ?? "master";
-  const out: CiTree = { baseHead: repo.ciRef?.target.oid ?? null, defaultBranch: def, layout: null, files: [], skipped: [] };
+  const heads: Record<string, string> = {};
+  if (repo.ciRef) heads[CI] = repo.ciRef.target.oid;
+  if (repo.releaseRef) heads.release = repo.releaseRef.target.oid;
+  if (repo.defaultBranchRef?.target) heads[def] = repo.defaultBranchRef.target.oid;
+  const out: CiTree = { baseHead: repo.ciRef?.target.oid ?? null, defaultBranch: def, heads, layout: null, files: [], skipped: [] };
   const collect = (branch: string, t: Tree) => {
     for (const e of t?.entries ?? []) {
       if (e.type !== "blob" || !/\.ya?ml$/.test(e.name) || !e.object) continue;

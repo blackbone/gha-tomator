@@ -153,7 +153,7 @@ describe("buildCiTree", () => {
 
   it("no ci branch: null baseHead, no ci files, missing release ignored", () => {
     const t = buildCiTree(repo({ def: tree(["a.yml", blob("jobs: {}")]) }));
-    expect(t).toEqual({ baseHead: null, defaultBranch: "master", layout: null, skipped: [], files: [{ branch: "master", path: ".github/workflows/a.yml", text: "jobs: {}", oid: "o" }] });
+    expect(t).toEqual({ baseHead: null, defaultBranch: "master", heads: {}, layout: null, skipped: [], files: [{ branch: "master", path: ".github/workflows/a.yml", text: "jobs: {}", oid: "o" }] });
   });
   it("lists a default branch named release or ci once", () => {
     const rel = buildCiTree(repo({ defaultBranchRef: { name: "release" }, def: tree(["a.yml", blob("x")]), release: tree(["a.yml", blob("x")]) }));

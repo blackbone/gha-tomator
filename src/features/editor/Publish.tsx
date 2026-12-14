@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useBlocker } from "react-router";
 import type { CiTree, PublishBody, PublishResult } from "@shared/schemas";
 import { api, ApiError } from "@/api/client";
@@ -8,7 +8,7 @@ import { useMe } from "@/features/auth/auth";
 import { cn, short } from "@/lib/utils";
 import { validateWorkflow, validateWorkflowFull, type Issue, type IssueKind } from "@shared/yaml/validate";
 import { Diff } from "./Diff";
-import { CI, LAYOUT_PATH } from "./model";
+import { CI, CI as CI_BRANCH, fileKey, LAYOUT_PATH } from "./model";
 import { compareUrl, defaultMessage, outcomeOf, publishBody, rebaseAll, type Outcome } from "./publish-lib";
 import { useEditor, type ChangedFile, type EditorStore } from "./store";
 
@@ -24,37 +24,75 @@ function useValidation(changed: ChangedFile[]): Issue[] | null {
   const [state, setState] = useState<{ of: ChangedFile[]; issues: Issue[] } | null>(null);
   useEffect(() => {
     let live = true;
-    const wfs = changed.filter((f) => f.path !== LAYOUT_PATH);
+    const wfs = changed.filter((f): f is ChangedFile & { after: string } => f.path !== LAYOUT_PATH && f.after !== null);
     void Promise.all(wfs.map((f) => validateWorkflowFull(f.path, f.after).catch(() => validateWorkflow(f.path, f.after)))).then((r) => live && setState({ of: changed, issues: r.flat() }));
     return () => void (live = false);
   }, [changed]);
   return state?.of === changed ? state.issues : null;
 }
 
-/** Publish screen (`/:o/:r/editor/publish`): diff, validation, commit or PR, and the stale / protected / unknown-outcome flows. */
+type Busy = "write" | "rebase" | "reload";
+
+/** Publish screen (`/:o/:r/editor/publish`): one section per branch with changes (spec §6.3 item 8), each written on its own. */
 export function Publish({ store, owner, repo, base, canWrite }: { store: EditorStore; owner: string; repo: string; base: string; canWrite: boolean }) {
-  const baseHead = useEditor(store, (s) => s.tree!.baseHead!);
-  const restored = useEditor(store, (s) => s.restoredFromOlderBase);
   const changed = useEditor(store, () => store.changedFiles());
-  const login = useMe().data?.login;
-  const issues = useValidation(changed);
-  const [mode, setMode] = useState<PublishBody["mode"]>("commit");
-  const [message, setMessage] = useState(() => (changed.length ? defaultMessage(changed) : ""));
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const unresolved = useEditor(store, (s) => s.conflicts);
-  const [busy, setBusy] = useState<"write" | "rebase" | "reload" | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  // sections stay while the screen is open, also after their branch was written
+  const [branches, setBranches] = useState(() => [...new Set(changed.map((f) => f.branch))].sort((a, b) => Number(b === CI) - Number(a === CI) || a.localeCompare(b)));
+  const now = new Set(changed.map((f) => f.branch));
+  if (changed.some((f) => !branches.includes(f.branch))) setBranches([...branches, ...[...now].filter((b) => !branches.includes(b))]);
+  const [busy, setBusy] = useState<{ branch: string; kind: Busy } | null>(null);
   // stay here while Write/Rebase/Reload runs (links and browser back): their result replaces the store texts, edits made on the graph meanwhile would be lost
   const blocker = useBlocker(!!busy);
   useEffect(() => {
     if (blocker.state === "blocked") blocker.reset();
   }, [blocker]);
+  return (
+    <main className="flex-1 flex flex-col min-h-0">
+      <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-border-soft">
+        {/* leaving while Write or Rebase runs would let their result overwrite edits made on the graph */}
+        <Link to="." aria-disabled={!!busy || undefined} tabIndex={busy ? -1 : undefined} className={cn("text-[13px]", busy && "pointer-events-none opacity-50")}>
+          ← Back to graph
+        </Link>
+        <h1 className="text-[15px] font-semibold m-0">Publish</h1>
+        <span className="text-[12px] text-fg-muted">{branches.length ? `${branches.join(", ")}: each branch is written separately` : "no changes"}</span>
+      </div>
+      {branches.length ? (
+        branches.map((b) => (
+          <BranchPublish key={b} branch={b} store={store} owner={owner} repo={repo} base={base} canWrite={canWrite} busy={busy?.branch === b ? busy.kind : null} locked={!!busy && busy.branch !== b} setBusy={(k) => setBusy(k && { branch: b, kind: k })} />
+        ))
+      ) : (
+        <p className="p-4 text-[13px] text-fg-muted m-0">No changes to publish.</p>
+      )}
+    </main>
+  );
+}
+
+const EMPTY: ChangedFile[] = [];
+
+function BranchPublish({ branch, store, owner, repo, base, canWrite, busy, locked, setBusy }: { branch: string; store: EditorStore; owner: string; repo: string; base: string; canWrite: boolean; busy: Busy | null; locked: boolean; setBusy: (b: Busy | null) => void }) {
+  const CI = branch; // the copy below speaks of the section's branch
+  const baseHead = useEditor(store, (s) => (branch === CI_BRANCH ? s.tree!.baseHead! : s.tree!.heads?.[branch]) ?? "");
+  const restored = useEditor(store, (s) => s.restoredFromOlderBase && store.olderBranches().includes(branch));
+  const all = useEditor(store, () => store.changedFiles());
+  const changed = useMemo(() => {
+    const out = all.filter((f) => f.branch === branch);
+    return out.length ? out : EMPTY;
+  }, [all, branch]);
+  const login = useMe().data?.login;
+  const issues = useValidation(changed);
+  const [mode, setMode] = useState<PublishBody["mode"]>("commit");
+  const [message, setMessage] = useState(() => (changed.length ? defaultMessage(changed) : ""));
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const allConflicts = useEditor(store, (s) => s.conflicts);
+  const unresolved = useMemo(() => allConflicts.filter((c) => (c.branch ?? CI_BRANCH) === branch), [allConflicts, branch]);
+  const [error, setError] = useState<unknown>(null);
+  const only = new Set([branch]);
 
   const fetchTree = () => api<CiTree>(`${base}/ci-tree`);
   const fileAt = (path: string, ref: string) =>
     api<{ text: string }>(`${base}/file?${new URLSearchParams({ path, ref })}`).then((f) => f.text, (e) => (e instanceof ApiError && e.status === 404 ? null : Promise.reject(e)));
 
-  async function run(kind: NonNullable<typeof busy>, fn: () => Promise<void>) {
+  async function run(kind: Busy, fn: () => Promise<void>) {
     setBusy(kind);
     setError(null);
     try {
@@ -69,22 +107,23 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
   const write = () =>
     run("write", async () => {
       setOutcome(null);
-      const o = await api<PublishResult>(`${base}/publish`, { method: "POST", body: publishBody(changed, baseHead, mode, message) }).then(
+      const o = await api<PublishResult>(`${base}/publish`, { method: "POST", body: publishBody(changed, baseHead, mode, message, branch) }).then(
         (result) => outcomeOf({ result }),
         (error) => outcomeOf({ error }),
       );
       setOutcome(o.kind === "unknown" ? { ...o, mode } : o);
       if (o.kind !== "done") return;
-      // drop the written edits first: a failed reload must not leave them to be published twice
-      store.reset(store.getState().tree!);
-      store.reset(await fetchTree());
+      // drop the written edits first: a failed reload must not leave them to be published twice; other branches keep theirs
+      store.rebase(store.getState().tree!, {}, [], [], only);
+      store.rebase(await fetchTree(), {}, [], [], only);
     });
 
   const rebaseEdits = () =>
     run("rebase", async () => {
       const fresh = await fetchTree();
-      if (!fresh.baseHead) throw new Error(`Branch ${CI} no longer exists.`);
-      const from = store.editBase();
+      const head = branch === CI_BRANCH ? fresh.baseHead : fresh.heads?.[branch];
+      if (!head) throw new Error(`Branch ${CI} no longer exists.`);
+      const from = store.editBase(branch);
       const older = from && from !== baseHead ? from : null;
       // an open conflict re-applies the edit from the text it was made on; restored edits were made on an older ci: from the files as they were there
       const files = await Promise.all(
@@ -94,7 +133,7 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
         }),
       );
       const r = rebaseAll(files, fresh);
-      store.rebase(r.tree, r.texts, r.conflicts);
+      store.rebase(r.tree, r.texts, r.conflicts, changed.filter((f) => f.after === null).map((f) => fileKey(f)), only);
       setOutcome(null);
     });
 
@@ -103,7 +142,8 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
   const reload = () =>
     run("reload", async () => {
       const fresh = await fetchTree();
-      setOutcome(fresh.baseHead !== baseHead ? { kind: "stale", head: fresh.baseHead } : null);
+      const head = (branch === CI_BRANCH ? fresh.baseHead : fresh.heads?.[branch]) ?? null;
+      setOutcome(head !== baseHead ? { kind: "stale", head } : null);
     });
 
   const errors = issues?.length ?? 0;
@@ -133,13 +173,9 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
   const link = (href: string, text: string) => <a href={href} target="_blank" rel="noreferrer">{text}</a>;
 
   return (
-    <main className="flex-1 flex flex-col min-h-0">
-      <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-border-soft">
-        {/* leaving while Write or Rebase runs would let their result overwrite edits made on the graph */}
-        <Link to="." aria-disabled={!!busy || undefined} tabIndex={busy ? -1 : undefined} className={cn("text-[13px]", busy && "pointer-events-none opacity-50")}>
-          ← Back to graph
-        </Link>
-        <h1 className="text-[15px] font-semibold m-0">Publish to {CI}</h1>
+    <section aria-label={`Publish to ${CI}`} className="border-b border-border-soft">
+      <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
+        <h2 className="text-[14px] font-semibold m-0">{`Publish to ${CI}`}</h2>
         <span className="mono text-[12px] text-fg-muted">
           {changed.map((f) => f.path).join(" · ") || "no changes"} · base <span title={baseHead}>{short(baseHead, 7)}</span>
         </span>
@@ -150,9 +186,9 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
           <Alert kind="warn">
             <div className="flex flex-wrap items-center gap-2">
               <span>
-                These edits were restored from {CI} {short(store.editBase(), 7)}; {CI} is now at {short(baseHead, 7)}. Rebase them before writing.
+                These edits were restored from {CI} {short(store.editBase(branch), 7)}; {CI} is now at {short(baseHead, 7)}. Rebase them before writing.
               </span>
-              {store.editBase() && link(compareUrl(owner, repo, store.editBase()!, baseHead), "New commits ↗")}
+              {store.editBase(branch) && link(compareUrl(owner, repo, store.editBase(branch)!, baseHead), "New commits ↗")}
               {rebaseButton(baseHead)}
             </div>
           </Alert>
@@ -215,7 +251,7 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
 
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-4 p-4 items-start">
         <div className="flex flex-col gap-3 min-w-0">
-          {changed.length ? changed.map((f) => <Diff key={f.path} path={f.path} before={f.before} after={f.after} />) : <p className="text-[13px] text-fg-muted m-0">No changes to publish.</p>}
+          {changed.length ? changed.map((f) => <Diff key={f.path} path={f.path} before={f.before} after={f.after} />) : <p className="text-[13px] text-fg-muted m-0">No changes left in {CI}.</p>}
         </div>
         <div className="flex flex-col gap-4">
           <Section title="Validation">
@@ -263,7 +299,7 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
                 />
               </label>
               <div className="flex items-center gap-2">
-                <Button variant="primary" disabled={!!blocked || !!busy} title={blocked ?? undefined} onClick={write}>
+                <Button variant="primary" disabled={!!blocked || !!busy || locked} title={blocked ?? undefined} onClick={write}>
                   {busy === "write" ? "Writing…" : "Write"}
                 </Button>
                 {login && <span className="text-[12px] text-fg-muted">as {login}</span>}
@@ -273,6 +309,6 @@ export function Publish({ store, owner, repo, base, canWrite }: { store: EditorS
           </Section>
         </div>
       </div>
-    </main>
+    </section>
   );
 }

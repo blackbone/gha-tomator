@@ -44,6 +44,29 @@ describe("POST /publish", () => {
     expect(calls).toHaveLength(0);
   });
 
+  const toBranch = (branch: string, files = [{ path: ".github/workflows/a.yml", content: WF }]) =>
+    app.request("/r/o/r/publish", { method: "POST", body: JSON.stringify({ branch, files, baseHead: HEAD, mode: "commit", message: "Edit" }) }, {});
+  const repoInfo = (c: Call): Reply | null => (c.path === "/repos/o/r" ? [200, { default_branch: "master" }] : null);
+
+  it("commits to the default branch and release, nothing else", async () => {
+    const calls = stub((c) => repoInfo(c) ?? commitOk);
+    expect((await toBranch("master")).status).toBe(200);
+    expect(calls.find((c) => c.path === "/graphql")!.body.variables.i).toMatchObject({ branch: { branchName: "master" }, expectedHeadOid: HEAD });
+    expect((await toBranch("release")).status).toBe(200);
+    const n = calls.length;
+    const res = await toBranch("feature");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "branch not allowed" });
+    expect(calls.slice(n).every((c) => c.path === "/repos/o/r")).toBe(true);
+  });
+
+  it("refuses ci-graph.json outside ci", async () => {
+    stub((c) => repoInfo(c) ?? commitOk);
+    const res = await toBranch("master", [{ path: ".github/ci-graph.json", content: "{}" }]);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "path not allowed" });
+  });
+
   it("commits to ci with expectedHeadOid = baseHead", async () => {
     const calls = stub(() => commitOk);
     const res = await publish("commit");

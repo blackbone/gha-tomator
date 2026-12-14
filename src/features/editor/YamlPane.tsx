@@ -8,7 +8,7 @@ import { tags as t } from "@lezer/highlight";
 import { validateWorkflow } from "@shared/yaml/validate";
 import { parseWorkflow } from "@shared/yaml/workflow";
 import { CI, fileKey, splitNode } from "./model";
-import { useEditor, type EditorStore } from "./store";
+import { useEditor, type EditorStore, branchOf, writableBranches } from "./store";
 
 export const DEBOUNCE_MS = 300;
 
@@ -58,7 +58,8 @@ export function YamlPane({ store, canWrite }: { store: EditorStore; canWrite: bo
   }, [tree]);
   const fk = useEditor(store, (s) => s.selection.fileKey) ?? firstFk;
   const text = useEditor(store, (s) => (fk === undefined ? undefined : s.texts[fk]));
-  const editable = canWrite && !!fk?.startsWith(`${CI}:`);
+  const deleted = useEditor(store, (s) => (fk ? s.deleted.has(fk) : false));
+  const editable = canWrite && !!fk && writableBranches(tree).has(branchOf(fk)) && !deleted;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

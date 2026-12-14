@@ -15,7 +15,8 @@ import { FileList } from "./FileList";
 import { CI, fileKey } from "./model";
 import { Properties } from "./Properties";
 import { Publish } from "./Publish";
-import { createEditorStore, useEditor, type ChangedFile, type EditorStore } from "./store";
+import { NewWorkflow } from "./NewWorkflow";
+import { createEditorStore, useEditor, writableBranches, type ChangedFile, type EditorStore } from "./store";
 import { confirmDeleteJobs, ErrorBanner, Toolbar } from "./Toolbar";
 
 type View = "graph" | "yaml";
@@ -74,7 +75,12 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
   const [view, setView] = useState<View>("graph");
   // cached by texts, positions and pin state: re-renders on edits, and on moves/Pin layout while pinned
   const changed = useEditor(store, () => store.changedFiles());
-  const changedKeys = useMemo(() => new Set(changed.map((f) => fileKey({ branch: CI, path: f.path }))), [changed]);
+  const changedKeys = useMemo(() => new Set(changed.map((f) => fileKey(f))), [changed]);
+  const deleted = useEditor(store, (s) => s.deleted);
+  const original = useEditor(store, (s) => s.original);
+  const writable = useMemo(() => writableBranches(tree), [tree]);
+  const [newWf, setNewWf] = useState<string | null>(null);
+  const empty = tree.files.every((f) => deleted.has(fileKey(f)));
 
   if (publishing) return <Publish store={store} owner={owner} repo={repo} base={base} canWrite={canWrite} />;
   return (
@@ -92,12 +98,21 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
           </Alert>
         </div>
       )}
-      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={() => navigate("publish")} view={view} onView={setView} />
+      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={() => navigate("publish")} view={view} onView={setView} owner={owner} repo={repo} onNewWorkflow={() => setNewWf(CI)} />
+      {newWf && <NewWorkflow store={store} owner={owner} repo={repo} branch={newWf} onClose={() => setNewWf(null)} />}
       <div className="flex-1 min-h-[480px] grid grid-cols-1 md:grid-cols-[220px_1fr] xl:grid-cols-[220px_1fr_280px]">
         <aside className="hidden md:block border-r border-border-soft bg-bg-inset overflow-y-auto">
           <FileList
             files={tree.files}
             changed={changedKeys}
+            deleted={deleted}
+            isNew={(fk) => original[fk] === ""}
+            branches={[...writable]}
+            writable={writable}
+            defaultBranch={tree.defaultBranch}
+            canWrite={canWrite}
+            onAdd={setNewWf}
+            onRestore={(fk) => store.restoreFile(fk)}
             onGo={(fk) => {
               store.select({ fileKey: fk });
               if (view === "graph") void fitView({ nodes: [{ id: fk }], padding: 0.2 });
@@ -106,20 +121,30 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
         </aside>
         <div className="relative">
           <div role="tabpanel" id="editor-view" aria-labelledby={`editor-tab-${view}`} className="absolute inset-0">
-            {view === "graph" ? <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canWrite} /> : <Suspense fallback={<Empty>Loading YAML…</Empty>}><YamlPane store={store} canWrite={canWrite} /></Suspense>}
+            {view === "graph" && empty ? (
+              <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-fg-muted">
+                <span>No workflows yet. Start with a reusable workflow in <span className="mono">{CI}</span>, then an entry point in <span className="mono">{tree.defaultBranch}</span> that calls it.</span>
+                {canWrite && (
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => setNewWf(CI)}>+ Workflow in {CI}</Button>
+                    {writable.has(tree.defaultBranch) && <Button size="sm" onClick={() => setNewWf(tree.defaultBranch)}>+ Entry point in {tree.defaultBranch}</Button>}
+                  </div>
+                )}
+              </div>
+            ) : view === "graph" ? <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canWrite} /> : <Suspense fallback={<Empty>Loading YAML…</Empty>}><YamlPane store={store} canWrite={canWrite} /></Suspense>}
           </div>
           <ErrorBanner store={store} />
         </div>
         <aside aria-label="Properties" className="hidden xl:block border-l border-border-soft bg-bg-inset overflow-y-auto">
-          <Properties store={store} canWrite={canWrite} onDelete={(id) => confirmDeleteJobs(store, [id])} />
+          <Properties store={store} canWrite={canWrite} owner={owner} repo={repo} onDelete={(id) => confirmDeleteJobs(store, [id])} />
         </aside>
       </div>
     </main>
   );
 }
 
-function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, onView }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish: () => void; view: View; onView: (v: View) => void }) {
-  const hunks = useMemo(() => changed.reduce((n, f) => n + structuredPatch(f.path, f.path, f.before, f.after, "", "", { context: 0 }).hunks.length, 0), [changed]);
+function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, onView, owner, repo, onNewWorkflow }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish: () => void; view: View; onView: (v: View) => void; owner: string; repo: string; onNewWorkflow: () => void }) {
+  const hunks = useMemo(() => changed.reduce((n, f) => n + structuredPatch(f.path, f.path, f.before, f.after ?? "", "", "", { context: 0 }).hunks.length, 0), [changed]);
   const tab = (v: View) => ({
     role: "tab",
     id: `editor-tab-${v}`,
@@ -144,7 +169,7 @@ function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, on
         <button {...tab("graph")}>Graph</button>
         <button {...tab("yaml")}>YAML</button>
       </div>
-      {canWrite && <Toolbar store={store} files={files} />}
+      {canWrite && <Toolbar store={store} files={files} owner={owner} repo={repo} onNewWorkflow={onNewWorkflow} />}
       <div className="flex-1" />
       <span className="text-[12px] text-fg-muted">{changed.length ? `${plural(hunks, "change")} in ${plural(changed.length, "file")}` : "No changes"}</span>
       <Button variant="primary" size="sm" disabled={!changed.length} onClick={onPublish}>Publish…</Button>

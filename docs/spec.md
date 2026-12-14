@@ -8,11 +8,11 @@ GitHub limits checked against the docs on 2026-12-10 (see §11).
 A stateless web panel with two sections:
 
 1. **Actions**: runs per workflow file, like GitHub's Actions tab. Workflows with `workflow_dispatch` get an input form. Plus a run card.
-2. **CI editor**: a graph of jobs across all workflow files (`ci` and the entry points in `master`/`release`). Edit `needs` by drawing arrows, add and delete jobs, publish as a commit or a PR to `ci`.
+2. **CI editor**: a graph of jobs across all workflow files (`ci` and the entry points in `master`/`release`). Everything that makes up the CI is editable from the UI: workflow files (create, delete), triggers (`on:`), dispatch/call inputs, jobs (add, delete, fields, `uses`/`with`/`secrets`, env, steps), `needs` by drawing arrows. Publish as a commit or a PR, per branch (`ci`, default branch, `release`).
 
 GitHub stores the configs, runs the jobs, and stores runs, logs and artifacts. The panel has no DB, queues, runners or storage. Every action uses the current user's GitHub App user access token. There is no shared privileged token (PAT, installation token).
 
-Out of scope: streaming console logs (logs open via GitHub links), webhooks/SSE (only if polling stops keeping up), GHES, PRs from forks, editing product branches, reproducing past runs. UI reference: [docs/ui/](ui/README.md) (copy of the [live mockup](https://claude.ai/artifact/5xuo5bALhbwCArJp3yLh6S)). The mockup is the reference for layout and copy; this spec wins on behavior.
+Out of scope: streaming console logs (logs open via GitHub links), webhooks/SSE (only if polling stops keeping up), GHES, PRs from forks, editing product files (the editor writes only `.github/workflows/*` on entry branches), reproducing past runs. UI reference: [docs/ui/](ui/README.md) (copy of the [live mockup](https://claude.ai/artifact/5xuo5bALhbwCArJp3yLh6S)). The mockup is the reference for layout and copy; this spec wins on behavior.
 
 ## 2. References: what we take and what we don't
 
@@ -36,6 +36,7 @@ Rules:
 - `workflow_dispatch` only fires if the workflow exists on the default branch. So `build.yml` must be in `master` even when it runs on `release`. A run on `release` uses the file version from `release`.
 - `uses:` does not accept expressions. The `@ci` ref is fixed in the entry point. The CI version can't be swapped per run through an input.
 - Entry files hardcode `owner/repo`. They need editing if the repo is renamed.
+- Entry files are edited in the same editor as `ci` files: triggers, inputs, caller jobs. A write to an entry branch is a separate commit (or PR) on that branch, since a commit belongs to one branch.
 - A run object in the API has no dispatch inputs. Manual entry workflows put every input into `run-name`; the UI shows `display_title`. Without that, past runs show no parameters. The editor warns when a `workflow_dispatch` workflow's `run-name` doesn't reference all inputs.
 
 ### 3.1 Three identifiers of a result
@@ -248,49 +249,86 @@ External check apps (codeql etc.) and legacy commit statuses are not shown: they
 
 ### 6.3 CI editor
 
-1. Pick a repo → load all `ci:.github/workflows/*.y(a)ml` and the entry files from `master`/`release`, plus the `ci` HEAD SHA (`baseHead`).
-2. Canvas: each file is a group frame, jobs are nodes, `needs` are solid arrows inside a file, `uses: …@ci` calls are dashed lines from a job to the called file's frame. Entry files are read-only. Zoom/pan/minimap, "go to file" from the list on the left. A node shows id, name, `runs-on` or `uses`, badges for `matrix`, `concurrency`, `if`. Matrix size is shown only for a static matrix; a `fromJSON(...)` matrix shows "matrix (dynamic)".
+1. Pick a repo → load all `ci:.github/workflows/*.y(a)ml` and the entry files from the default branch and `release`, plus each branch HEAD SHA (`baseHead` for `ci`, `heads[branch]` for entry branches). A missing `release` branch is shown as "no release branch" and nothing can be added there.
+2. Canvas: each file is a group frame, jobs are nodes, `needs` are solid arrows inside a file, `uses: …@ci` calls are dashed lines from a job to the called file's frame. Zoom/pan/minimap, "go to file" from the list on the left. A node shows id, name, `runs-on` or `uses`, badges for `matrix`, `concurrency`, `if`. Matrix size is shown only for a static matrix; a `fromJSON(...)` matrix shows "matrix (dynamic)". All files are editable with push permission (entry files included).
 3. Layout: automatic (elk/dagre) on each open. A "Pin layout" button writes coordinates to `ci:.github/ci-graph.json` in the same commit. If the file exists, the layout comes from it and new nodes are placed automatically.
-4. "+ Job": a new job (id, `runs-on`, stub step) is inserted as a text block at the end of `jobs:` in the selected file. "Delete job": the job's range is removed and its id is removed from `needs` of other jobs in the same file. If `needs.<id>.outputs` expressions reference it, deletion is blocked with a list of places.
+4. "+ Job" in the selected file (or the first `ci` file): id, kind (`runs-on` job with a stub step, or a call of a `ci` workflow: `uses: OWNER/REPO/.github/workflows/<file>@ci` + `secrets: inherit`). "Delete job": the job's range is removed and its id is removed from `needs` of other jobs in the same file. If `needs.<id>.outputs` expressions reference it, deletion is blocked with a list of places.
 5. Draw arrow A→B → B gets `needs: A`. Delete the arrow → removed. A cycle is rejected at connect time, with the cycle highlighted.
-6. Properties panel of the selected job: editable fields (§7.2), the rest read-only.
+6. Properties panel (§6.4): the selected job, or the selected file (workflow settings and triggers) when no job is selected.
 7. "YAML" tab: source text, manual editing (escape hatch). The graph rebuilds from the text.
-8. "Publish" → screen: unified diff of each changed file, validation result, mode (commit to `ci` / PR), commit message. Writes only on the "Write" button.
+8. "Publish" → screen: one section per branch with changes (`ci`, default branch, `release`). Each section: unified diff of each changed file, validation result, mode (commit / PR), commit message, its own "Write" button. Writing one branch keeps the unpublished edits of the others.
 9. No changes (empty diff) → the write button is disabled.
+
+### 6.4 Editor panels and actions
+
+Left column (file list):
+- Sections: `ci · .github/workflows`, then one per entry branch (`<default> · entry points`, `release · entry points`). Each section has a "+" button (new workflow file in that branch). A changed file has a dot, a new one "new", a deleted one is struck through with "restore".
+- Empty section hints: `ci` without workflows → "No reusable workflows yet. Add one to define jobs that entry points call." Entry branch without workflows → "No entry points: nothing runs on push or manually. Add one that calls a ci workflow."
+
+"New workflow" dialog (from "+" in the list or "+ Workflow" in the toolbar):
+- Branch (`ci` / default / `release`, only existing branches), file name (`[\w.-]+.yml`, must not exist), `name:`.
+- `ci` → reusable template: `on: workflow_call`, one job `build` (`runs-on: ubuntu-latest`, checkout + CI scripts checkout with `ref: ${{ job.workflow_sha }}` as §4.1, stub `run`).
+- Entry branch → entry template: trigger preset (push + pull_request on this branch, or manual `workflow_dispatch`), the `ci` workflow to call (picker of `ci` files), job `ci: uses: OWNER/REPO/.github/workflows/<file>@ci` + `secrets: inherit`.
+- The file appears in the list and on the canvas, selected, unpublished until Write.
+
+File panel (file selected, no job):
+- `name`, `run-name` (scalar fields).
+- Triggers: a toggle per common event with its settings: `push` (branches, tags, paths), `pull_request` (branches, paths, types), `workflow_dispatch` (inputs), `workflow_call` (inputs, secrets), `schedule` (cron list), plus a read-only list of other events found in the file ("edit in the YAML tab").
+- Inputs table for `workflow_dispatch` / `workflow_call`: name, type (`string`, `boolean`, `choice`, `number`, `environment`; call: `string`, `boolean`, `number`), required, default, description, options (choice). Add, delete, reorder. Max 25 dispatch inputs. The `run-name` warning (§3) shows here.
+- Entry file on a branch other than the default with `workflow_dispatch`: hint "manual runs need this file on <default> too" (§3).
+- "Delete workflow" (confirm). Deleting a file that other files call via `uses` asks for confirmation with the list of callers.
+
+Job panel (job selected):
+- Scalar fields: `name`, `runs-on`, `if`, `timeout-minutes`, `uses` (with a picker of `ci` workflows for entry files), `environment`.
+- `needs` chips (also arrows on canvas).
+- Call job (`uses`): `with` key/value table (keys suggested from the called workflow's `workflow_call.inputs`, missing required inputs flagged), `secrets: inherit` toggle.
+- `runs-on` job: `env` key/value table; steps list: each step shows `name` and `run` (multi-line) or `uses` + `with` table; add step (run / uses), delete, move up/down. Other step keys (`id`, `if`, `env`, `shell`, `working-directory`, `continue-on-error`) are kept as is.
+- Read-only facts: matrix, concurrency, permissions ("edit in the YAML tab").
+
+Toolbar: "+ Workflow", "+ Job", "Delete job", "Auto layout", "Pin layout". A disabled button shows its reason next to it, not only in a tooltip (e.g. "+ Job: add a workflow first").
+
+Empty states:
+- No `ci` branch: existing "Create ci branch" screen.
+- `ci` exists, no files anywhere: the canvas shows a centered hint "Start with a reusable workflow in ci, then an entry point in <default> that calls it" with "+ Workflow" buttons for both.
+- Nothing selected: the properties column lists what can be done ("click a job", "click a file frame to edit triggers", "drag from a job's right handle to another job to add needs").
+- Read-only user: the same screens, inputs disabled, one "write access required" banner.
 
 ## 7. Publishing
 
 ### 7.1 Rules
 
-- Writes go only to `ci` or to a temporary branch `ci-edit/<login>-<timestamp>` for a PR based on `ci`. The editor never writes to `master`, `release` or any other branch. The server enforces this independently of the client.
-- Paths: only `.github/workflows/*.yml|*.yaml` and `.github/ci-graph.json` in `ci`. One commit can change several files.
-- Atomic HEAD check: the commit is created against the expected `baseHead`. If `ci` has moved, the whole write is rejected.
+- Writable branches: `ci`, the default branch and `release`. One write goes to one branch: directly, or through a temporary branch `ci-edit/<login>-<timestamp>` based on it and a PR to it. The editor never writes to any other branch. The server enforces this independently of the client (it reads the default branch name itself).
+- Paths: `.github/workflows/*.yml|*.yaml` on any writable branch, `.github/ci-graph.json` only in `ci`. One commit can add, change and delete several files.
+- Atomic HEAD check per branch: the commit is created against the expected HEAD of that branch (`baseHead`). If the branch has moved, the whole write is rejected. Writes to different branches are independent: there is no cross-branch atomicity, so the Publish screen writes them one by one and shows each result.
 - Before writing: validation (YAML parse, workflow schema, acyclic `needs`, `needs` references existing jobs). Errors block the write.
-- The source text is patched in place, by YAML node ranges. The file is never regenerated from the graph.
+- The source text is patched in place, by YAML node ranges. The file is never regenerated from the graph. Structured panel edits (triggers, inputs, `with`, `env`, steps) replace only the value of the edited key, serialized with the file's indentation; the rest of the file stays byte-for-byte.
 
 ### 7.2 What the editor changes
 
 | Field | Edits | How |
 |---|---|---|
+| New workflow file | yes | template (§6.4), whole new file |
+| Delete workflow file | yes | file deletion in the commit |
+| `name`, `run-name` (top level) | yes | scalar value only |
+| `on` | yes, triggers panel | the `on:` value is replaced as a whole (comments inside it are lost; a warning says so when it has any) |
 | `jobs.<id>.needs` | yes, via arrows | replace the value or insert/remove the `needs:` line |
-| `jobs.<id>.name` | yes | scalar value only |
-| `jobs.<id>.if` | yes | scalar only |
-| `jobs.<id>.runs-on` | yes | only if the value is a scalar |
-| `jobs.<id>.timeout-minutes` | yes | scalar |
-| New job | yes | insert a block at the end of `jobs:` |
+| `jobs.<id>.name`, `if`, `runs-on`, `timeout-minutes`, `uses`, `environment` | yes | scalar only |
+| `jobs.<id>.with`, `env`, `secrets: inherit` | yes | the value of that key is replaced |
+| `jobs.<id>.steps` | yes, steps list | the `steps:` value is replaced; unknown step keys are kept |
+| New job | yes | insert a block at the end of `jobs:` (`runs-on` or `uses` kind) |
 | Delete job | yes | remove the range + clean up `needs` |
 | `.github/ci-graph.json` | yes | layout, written whole |
 | Whole file | yes, YAML tab | user's manual text |
-| Everything else (`steps`, `strategy`, `matrix`, `concurrency`, `with`, `secrets`, `env`, `permissions`, `on`, comments, anchors/aliases, unknown fields) | no | bytes untouched |
+| Everything else (`strategy`, `matrix`, `concurrency`, `permissions`, `defaults`, comments outside edited values, anchors/aliases, unknown fields) | no | bytes untouched |
 
-If a field is defined via alias/anchor/merge key, or in a flow style that can't be replaced in place, graph editing of it is blocked with a hint "edit in the YAML tab". There's no fallback to reformatting the file, because there is no reformatting.
+If a value is defined via alias/anchor/merge key, or in a flow style that can't be replaced in place, panel editing of it is blocked with a hint "edit in the YAML tab". There's no fallback to reformatting the file.
 
 ### 7.3 Write errors
 
 | Situation | Behavior |
 |---|---|
-| `ci` moved (HEAD ≠ `baseHead`) | Write rejected. Edits stay on screen. Buttons "Show new commits" and "Rebase edits onto new version" (re-apply the in-place patch to the fresh file, new diff). No silent merge. |
-| Direct push forbidden by branch rules | Offer a PR: create `ci-edit/...` from `baseHead`, commit there, PR to `ci`. Link to the PR. |
+| Branch moved (HEAD ≠ `baseHead` of that branch) | Write rejected. Edits stay on screen. Buttons "Show new commits" and "Rebase edits onto new version" (re-apply the in-place patch to the fresh file, new diff). No silent merge. |
+| Direct push forbidden by branch rules (typical for the default branch) | Offer a PR: create `ci-edit/...` from `baseHead`, commit there, PR to that branch. Link to the PR. |
 | No write access / App lacks Workflows | Error with GitHub's reason, edits stay on screen. |
 | Validation failed | Write blocked, list of errors linked to node/line. |
 | Session expired | Sign in again. Unsaved edits are kept in the tab's `sessionStorage` (YAML text only, no tokens). |
@@ -330,6 +368,10 @@ If a field is defined via alias/anchor/merge key, or in a flow style that can't 
 | A9 | Required checks on `master` don't break after the switch (§9). |
 | A10 | Adding a job changes only the inserted block in the diff; deleting changes only the job's range and `needs` of referencing jobs. |
 | A11 | The graph shows all `ci` files and calls from entry files. |
+| A12 | A new repo with an empty `ci`: a reusable workflow and an entry point calling it are created from the UI only, published (ci commit + entry branch commit or PR), and the entry point runs. |
+| A13 | Editing triggers or inputs changes only the `on:` value in the diff; adding a step changes only `steps:` of that job. |
+| A14 | Publishing `ci` keeps unpublished entry branch edits, and the reverse. A stale entry branch is rejected like a stale `ci`. |
+| A15 | The server refuses a write to any branch other than `ci`, the default branch and `release`, and `ci-graph.json` outside `ci`. |
 
 Pre-implementation checks (on a test repo):
 

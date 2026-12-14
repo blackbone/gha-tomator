@@ -64,16 +64,16 @@ describe("blockReason", () => {
 
 describe("readonlyFacts", () => {
   it("static matrix, concurrency, counts", () => {
-    expect(readonlyFacts(jobs.build!)).toEqual(["matrix: 3 combinations", "concurrency: set", "steps: 1 · env: 1"]);
+    expect(readonlyFacts(jobs.build!)).toEqual(["matrix: 3 combinations", "concurrency: set"]);
   });
   it("singular matrix combination", () => {
     expect(readonlyFacts({ ...jobs.build!, matrix: { kind: "static", size: 1 } })[0]).toBe("matrix: 1 combination");
   });
   it("uncountable steps/env show as set", () => {
-    expect(readonlyFacts({ ...jobs.build!, matrix: null, concurrency: false, steps: undefined, env: undefined })).toEqual(["steps: set · env: set"]);
+    expect(readonlyFacts({ ...jobs.build!, matrix: null, concurrency: false, steps: undefined, env: undefined })).toEqual([]);
   });
   it("uses and dynamic matrix", () => {
-    expect(readonlyFacts(jobs.call!)).toEqual(["uses: o/r/.github/workflows/x.yml@ci", "matrix: dynamic", "steps: 0 · env: 0"]);
+    expect(readonlyFacts(jobs.call!)).toEqual(["matrix: dynamic"]);
   });
 });
 

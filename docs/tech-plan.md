@@ -91,7 +91,7 @@ All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:o
 | `GET /api/r/:o/:r/last-run` | `.../actions/runs?per_page=1` | for the repo list, called only for visible rows |
 | `GET /api/r/:o/:r/workflows` | `.../actions/workflows` | |
 | `GET /api/r/:o/:r/file?ref=&path=` | `GET /repos/{o}/{r}/contents/{path}?ref=` | raw text + blob SHA |
-| `GET /api/r/:o/:r/ci-tree` | GraphQL: `ci` HEAD + all `.github/workflows/*` and `.github/ci-graph.json` from `ci`, entry files from `master`/`release` | one request for the whole graph |
+| `GET /api/r/:o/:r/ci-tree` | GraphQL: `ci`, default branch and `release` HEADs + all `.github/workflows/*` from each, `.github/ci-graph.json` from `ci` | one request for the whole graph; `heads: {branch: oid}` for entry branches |
 | `POST /api/r/:o/:r/dispatch` | `POST .../workflows/{id}/dispatches` | `X-GitHub-Api-Version: 2026-03-10`, returns `workflow_run_id` |
 | `POST /api/r/:o/:r/ci-branch` | REST `git/trees` (empty `.github/workflows/.gitkeep`) → `git/commits` (`parents: []`) → `git/refs` `refs/heads/ci` | orphan `ci`; an existing ref is success |
 | `POST /api/r/:o/:r/publish` | GraphQL `createCommitOnBranch` (+ REST `git/refs`, `pulls` for PR) | see §8 |
@@ -175,18 +175,19 @@ After dispatch the SPA immediately opens `/:owner/:repo/runs/:workflow_run_id`. 
 ### 8.1 Client
 
 1. Load: `ci-tree` → texts of all files + `baseHead` (`ci` HEAD SHA).
-2. Graph edits → in-place patch of the source text by node ranges (`yaml` with `keepSourceTokens`). Adding `needs` inserts a line with the indentation of the job's sibling keys. Removing the last dependency removes the `needs` line. A new job is a text block at the end of `jobs:` with the sibling jobs' indentation. Deleting a job cuts its range (with leading comments) and cleans up `needs`. Everything else is untouched. No edits → the original string, no serialization.
+2. Graph and panel edits → in-place patch of the source text by node ranges (`yaml` with `keepSourceTokens`). Structured values (`on`, `with`, `env`, `steps`) are replaced by key: the new value is serialized by `yaml` at the key's indentation and spliced over the old value's range. Adding `needs` inserts a line with the indentation of the job's sibling keys. Removing the last dependency removes the `needs` line. A new job is a text block at the end of `jobs:` with the sibling jobs' indentation. Deleting a job cuts its range (with leading comments) and cleans up `needs`. Everything else is untouched. No edits → the original string, no serialization.
 3. Cross-file graph: entry files are parsed only for `uses: {owner}/{repo}/.github/workflows/<file>@ci` edges → the file's frame. Layout: elkjs with file groups; coordinates from `ci-graph.json` if present.
-4. Before publishing: validation (`@actions/workflow-parser` + cycles + references) and unified diff.
+4. New/deleted files live in the store next to texts (`deleted` set; a new file has original `""`), and both go to sessionStorage. Publish groups changes by branch; each branch is written separately, then the tree is reloaded and the other branches' edits are rebased onto it.
+5. Before publishing: validation (`@actions/workflow-parser` + cycles + references) and unified diff.
 
 ### 8.2 Server (`POST /publish`)
 
-Input (Zod): `{ files: [{ path, content | null }], baseHead, mode: "commit" | "pr", message }`. `null` = delete the file.
+Input (Zod): `{ branch, files: [{ path, content | null }], baseHead, mode: "commit" | "pr", message }`. `null` = delete the file. `branch` ∈ `ci`, default branch (read by the Worker via `GET /repos/{o}/{r}`), `release`; default `ci`.
 
-1. Checks: each `path` ∈ `.github/workflows/*.y(a)ml` or `.github/ci-graph.json`, size ≤ limit, YAML parses, `needs` is acyclic. The target branch is computed on the server: `ci` or `ci-edit/<login>-<ts>`. The client never passes a ref.
-2. `mode=commit`: GraphQL `createCommitOnBranch` with `branch: ci`, `expectedHeadOid: baseHead`, `fileChanges.additions[{path, contents: base64}]` and `deletions[{path}]`, all files in one commit. If HEAD ≠ `baseHead`, GitHub rejects the mutation and the Worker returns `409 stale` with the current HEAD.
+1. Checks: `branch` is writable, each `path` ∈ `.github/workflows/*.y(a)ml` (or `.github/ci-graph.json` for `ci`), size ≤ limit, YAML parses, `needs` is acyclic. The written ref is computed on the server: `branch` or `ci-edit/<login>-<ts>`. The client passes only one of the three allowed branch names, never a free ref.
+2. `mode=commit`: GraphQL `createCommitOnBranch` with `branch`, `expectedHeadOid: baseHead`, `fileChanges.additions[{path, contents: base64}]` and `deletions[{path}]`, all files in one commit. If HEAD ≠ `baseHead`, GitHub rejects the mutation and the Worker returns `409 stale` with the current HEAD.
 3. Refused by branch rules → `409 protected`, the SPA offers a PR.
-4. `mode=pr`: `POST git/refs` creates `ci-edit/...` from `baseHead` → `createCommitOnBranch` into it → `POST pulls` with base `ci`. Response: PR URL. A manual retry resumes instead of repeating: the Worker lists the user's own `ci-edit/<login>-<ts>` branches (all pages) and, for a tip commit authored by the user on `baseHead` with the same title and files, returns its open PR or opens the missing one; a branch of the user's still on `baseHead` is reused for the commit. After its own commit the Worker lists the branches again and opens the PR only on the earliest matching commit, so overlapping requests for one edit end with one PR. Nothing is retried automatically and no branch is deleted.
+4. `mode=pr`: `POST git/refs` creates `ci-edit/...` from `baseHead` → `createCommitOnBranch` into it → `POST pulls` with base `branch`. Response: PR URL. A manual retry resumes instead of repeating: the Worker lists the user's own `ci-edit/<login>-<ts>` branches (all pages) and, for a tip commit authored by the user on `baseHead` with the same title and files, returns its open PR or opens the missing one; a branch of the user's still on `baseHead` is reused for the commit. After its own commit the Worker lists the branches again and opens the PR only on the earliest matching commit, so overlapping requests for one edit end with one PR. Nothing is retried automatically and no branch is deleted.
 5. Commits are signed by GitHub and authored by the user.
 
 Why not the Contents API `PUT`: it only checks the file's blob SHA, not the branch HEAD. The branch could have moved through other files (e.g. a script the workflow depends on). `expectedHeadOid` checks the whole branch.
@@ -219,6 +220,7 @@ Why not the Contents API `PUT`: it only checks the file's blob SHA, not the bran
 | P4 | Dispatch form for `workflow_dispatch` workflows, jump via `workflow_run_id` | two parallel runs open their own run |
 | P5 | Editor: graph of all files, `needs` via arrows, add/delete jobs, properties panel, YAML tab, pinned layout, validation, diff | spec A1–A3, A10, A11 pass on fixtures |
 | P6 | Publish: multi-file commit/PR, stale/protected | spec A4, A7 |
+| P7 | Full UI editing: new/delete workflow, triggers and inputs panel, job `uses`/`with`/`env`/steps, entry branch writes, empty states | spec A12–A15 |
 
 ## 11. Acceptance (Playwright + test org)
 

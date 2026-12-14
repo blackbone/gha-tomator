@@ -87,7 +87,7 @@ describe("editor store", () => {
     expect(s.connect(n(B, "test"), n(B, "pkg"))).toEqual({ ok: true });
     const [c] = s.changedFiles();
     expect(s.changedFiles()).toHaveLength(1);
-    expect(changedLines(c!.before, c!.after)).toEqual({ removed: [], added: ["    needs: test"] });
+    expect(changedLines(c!.before, c!.after!)).toEqual({ removed: [], added: ["    needs: test"] });
     expect(s.dirty()).toBe(true);
   });
 
@@ -119,7 +119,7 @@ describe("editor store", () => {
     const s = make();
     expect(s.disconnect(n(B, "lint"), n(B, "test"))).toEqual({ ok: true });
     const [c] = s.changedFiles();
-    expect(changedLines(c!.before, c!.after)).toEqual({ removed: ["    needs: lint"], added: [] });
+    expect(changedLines(c!.before, c!.after!)).toEqual({ removed: ["    needs: lint"], added: [] });
   });
 
   it("rejects cross-file and read-only disconnect", () => {
@@ -295,7 +295,7 @@ describe("editor store", () => {
     expect(st.original[gone]).toBe("");
     expect(st.texts[gone]).toBe("x: 2\n");
     expect(st.conflicts).toEqual([conflict]);
-    expect(s.changedFiles()).toEqual([{ path: ".github/workflows/gone.yml", before: "", after: "x: 2\n" }]);
+    expect(s.changedFiles()).toEqual([{ branch: "ci", path: ".github/workflows/gone.yml", before: "", after: "x: 2\n" }]);
   });
 
   it("drops saved state when edits are reverted and ignores garbage", () => {
@@ -396,7 +396,7 @@ describe("layout", () => {
   it("Pin on with positions equal to the existing file: no change", () => {
     const s = make();
     s.setPinned(true);
-    const s2 = withLayout(json(s)!.after);
+    const s2 = withLayout(json(s)!.after!);
     s2.setPinned(true);
     expect(s2.changedFiles()).toEqual([]);
     expect(s2.dirty()).toBe(false);
@@ -433,5 +433,81 @@ describe("useEditor", () => {
     expect(uses.snapshot!()).not.toBe(before);
     expect(uses.snapshot!()).toBe(s.getState().texts);
     off();
+  });
+
+  describe("files and entry branches", () => {
+    const multi = (): CiTree => ({
+      baseHead: "a".repeat(40),
+      defaultBranch: "master",
+      heads: { ci: "a".repeat(40), master: "m".repeat(40) },
+      layout: null,
+      skipped: [],
+      files: [
+        { branch: "ci", path: ".github/workflows/build.yml", text: "on: workflow_call\njobs:\n  b:\n    runs-on: u\n    steps:\n      - run: x\n", oid: "1" },
+        { branch: "master", path: ".github/workflows/checks.yml", text: "on: push\njobs:\n  ci:\n    uses: acme/app/.github/workflows/build.yml@ci\n", oid: "2" },
+        { branch: "release", path: ".github/workflows/checks.yml", text: "on: push\njobs:\n  ci:\n    uses: x/y/z.yml@ci\n", oid: "3" },
+      ],
+    });
+    const mk = () => {
+      const s = createEditorStore({ owner: "acme", repo: "app", canWrite: true });
+      s.load(multi(), { restore: false });
+      return s;
+    };
+    const M = "master:.github/workflows/checks.yml";
+
+    it("edits entry files of writable branches only", () => {
+      const s = mk();
+      expect(s.setOn(M, { push: { branches: ["master"] } }).ok).toBe(true);
+      expect(s.changedFiles().map((f) => [f.branch, f.path])).toEqual([["master", ".github/workflows/checks.yml"]]);
+      // release has no head in the tree: not writable
+      expect(s.setOn("release:.github/workflows/checks.yml", { push: null })).toMatchObject({ ok: false, error: expect.stringMatching(/read-only/) });
+    });
+
+    it("adds, deletes and restores files", () => {
+      const s = mk();
+      expect(s.addFile("ci", ".github/workflows/new.yml", "on: workflow_call\njobs: {}\n").ok).toBe(true);
+      expect(s.addFile("ci", ".github/workflows/new.yml", "x").ok).toBe(false);
+      expect(s.addFile("feature", ".github/workflows/x.yml", "x").ok).toBe(false);
+      expect(s.changedFiles()).toEqual([{ branch: "ci", path: ".github/workflows/new.yml", before: "", after: "on: workflow_call\njobs: {}\n" }]);
+      s.deleteFile("ci:.github/workflows/new.yml");
+      expect(s.changedFiles()).toEqual([]);
+      expect(s.getState().tree!.files).toHaveLength(3);
+      s.deleteFile(M);
+      expect(s.changedFiles()).toEqual([{ branch: "master", path: ".github/workflows/checks.yml", before: multi().files[1]!.text, after: null }]);
+      expect(s.setOn(M, {}).ok).toBe(false);
+      s.restoreFile(M);
+      expect(s.changedFiles()).toEqual([]);
+    });
+
+    it("persists new files and deletions with per-branch heads", () => {
+      const mem = new Map<string, string>();
+      vi.stubGlobal("sessionStorage", { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) });
+      const s = mk();
+      s.addFile("master", ".github/workflows/build.yml", "on: workflow_dispatch\njobs: {}\n");
+      s.deleteFile("ci:.github/workflows/build.yml");
+      const again = createEditorStore({ owner: "acme", repo: "app", canWrite: true });
+      again.load(multi(), { restore: true });
+      expect(again.changedFiles().map((f) => [f.branch, f.path, f.after === null])).toEqual([
+        ["ci", ".github/workflows/build.yml", true],
+        ["master", ".github/workflows/build.yml", false],
+      ]);
+      // master moved: only master's edits are on an older base
+      const moved = { ...multi(), heads: { ci: "a".repeat(40), master: "n".repeat(40) } };
+      const third = createEditorStore({ owner: "acme", repo: "app", canWrite: true });
+      third.load(moved, { restore: true });
+      expect(third.olderBranches()).toEqual(["master"]);
+      vi.unstubAllGlobals();
+    });
+
+    it("rebase of one branch keeps the other branches' edits", () => {
+      const s = mk();
+      s.setOn(M, { workflow_dispatch: null });
+      s.setField("ci:.github/workflows/build.yml#b", "name", "B");
+      const fresh = { ...multi(), baseHead: "c".repeat(40), heads: { ci: "c".repeat(40), master: "m".repeat(40) } };
+      fresh.files = fresh.files.map((f) => (f.branch === "ci" ? { ...f, text: s.getState().texts["ci:.github/workflows/build.yml"]! } : f));
+      s.rebase(fresh, {}, [], [], new Set(["ci"]));
+      expect(s.changedFiles().map((f) => f.branch)).toEqual(["master"]);
+      expect(s.getState().restoredFromOlderBase).toBe(false);
+    });
   });
 });

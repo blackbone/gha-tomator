@@ -5,12 +5,13 @@ import { parseWorkflow } from "@shared/yaml/workflow";
 import { CI, fileKey, fileName, LAYOUT_PATH } from "./model";
 
 /** A ci file as loaded (`before`, null when new) and as edited (`after`, null when deleted). */
-export type Changed = { path: string; before: string | null; after: string | null };
+export type Changed = { branch?: string; path: string; before: string | null; after: string | null };
 
 /** Created then deleted again is `null → null`, so it drops out with the unchanged files. */
 const isChanged = (f: Changed) => f.after !== f.before;
 
-export const publishBody = (changed: Changed[], baseHead: string, mode: PublishBody["mode"], message: string): PublishBody => ({
+export const publishBody = (changed: Changed[], baseHead: string, mode: PublishBody["mode"], message: string, branch: string = CI): PublishBody => ({
+  ...(branch !== CI && { branch }),
   files: changed.filter(isChanged).map((f) => ({ path: f.path, content: f.after })),
   baseHead,
   mode,
@@ -70,7 +71,7 @@ export const compareUrl = (owner: string, repo: string, base: string, head: stri
   `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${base}...${head}`;
 
 /** `base`: the text the user's edit was made on, so a later rebase re-applies the edit itself, not a revert of upstream's change. */
-export type Conflict = { path: string; conflict: "deleted" | "overlap"; base: string | null };
+export type Conflict = { branch?: string; path: string; conflict: "deleted" | "overlap"; base: string | null };
 
 /**
  * Rebase every edited ci workflow onto `fresh` (the layout file is regenerated from positions, so it is skipped).
@@ -81,12 +82,13 @@ export function rebaseAll(changed: Changed[], fresh: CiTree): { tree: CiTree; te
   const files = [...fresh.files], texts: Record<string, string> = {}, conflicts: Conflict[] = [];
   for (const f of changed) {
     if (f.path === LAYOUT_PATH || f.after === null) continue;
-    const fk = fileKey({ branch: CI, path: f.path });
-    if (fresh.skipped.includes(fk)) throw new Error(`${f.path} is now binary or over 1 MB in ${CI}: it can't be rebased. Revert your edits to it in the YAML tab to rebase the rest.`);
-    const up = files.find((x) => x.branch === CI && x.path === f.path);
+    const branch = f.branch ?? CI;
+    const fk = fileKey({ branch, path: f.path });
+    if (fresh.skipped.includes(fk)) throw new Error(`${f.path} is now binary or over 1 MB in ${branch}: it can't be rebased. Revert your edits to it in the YAML tab to rebase the rest.`);
+    const up = files.find((x) => x.branch === branch && x.path === f.path);
     const r = rebase(f.before, f.after, up?.text ?? null);
-    if (!r.ok) conflicts.push({ path: f.path, conflict: r.conflict, base: f.before });
-    if (!up) files.push({ branch: CI, path: f.path, text: "", oid: "" });
+    if (!r.ok) conflicts.push({ ...(branch !== CI && { branch }), path: f.path, conflict: r.conflict, base: f.before });
+    if (!up) files.push({ branch, path: f.path, text: "", oid: "" });
     texts[fk] = r.ok ? r.text : f.after;
   }
   return { tree: { ...fresh, files }, texts, conflicts };

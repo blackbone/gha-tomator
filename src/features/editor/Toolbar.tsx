@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import type { CiFile } from "@shared/schemas";
-import { Button, Input } from "@/components/ui";
-import { JOB_ID } from "@shared/yaml/workflow";
+import { Button, Input, Select } from "@/components/ui";
+import { callRef, JOB_ID } from "@shared/yaml/workflow";
 import { CI, fileKey, LAYOUT_PATH, nodeId, NH, NW, splitNode } from "./model";
-import { useEditor, type EditorStore } from "./store";
+import { branchOf, useEditor, writableBranches, type EditorStore } from "./store";
 
 /**
  * Delete jobs after one confirmation. A job whose outputs another selected job references fails until that job is gone,
@@ -20,22 +20,29 @@ export function confirmDeleteJobs(store: EditorStore, ids: string[]) {
   }
 }
 
-/** "+ Job" inline form, "Delete job" for the selection, "Auto layout" and the "Pin layout" toggle. Rendered only with push permission. */
-export function Toolbar({ store, files }: { store: EditorStore; files: CiFile[] }) {
+/** "+ Workflow", "+ Job" inline form, "Delete job" for the selection, "Auto layout" and the "Pin layout" toggle. Rendered only with push permission. */
+export function Toolbar({ store, files, owner = "", repo = "", onNewWorkflow }: { store: EditorStore; files: CiFile[]; owner?: string; repo?: string; onNewWorkflow?: () => void }) {
   const selection = useEditor(store, (s) => s.selection);
   const pinned = useEditor(store, (s) => s.pinned);
+  const tree = useEditor(store, (s) => s.tree);
+  const deleted = useEditor(store, (s) => s.deleted);
   const { getInternalNode, getZoom, setCenter } = useReactFlow();
-  const [form, setForm] = useState<{ id: string; runsOn: string } | null>(null);
-  const editable = (fk?: string) => !!fk && fk.startsWith(`${CI}:`);
-  const firstCi = files.find((f) => f.branch === CI);
+  // uses: "" = runs-on job, else the ci workflow path to call
+  const [form, setForm] = useState<{ id: string; runsOn: string; uses: string } | null>(null);
+  const writable = writableBranches(tree);
+  const editable = (fk?: string) => !!fk && writable.has(branchOf(fk)) && !deleted.has(fk);
+  const live = files.filter((f) => !deleted.has(fileKey(f)));
+  const firstCi = live.find((f) => f.branch === CI);
   const target = editable(selection.fileKey) ? selection.fileKey! : firstCi && fileKey(firstCi);
   const selectedJob = editable(selection.fileKey) ? selection.nodeId : undefined;
+  const ciPaths = live.filter((f) => f.branch === CI).map((f) => f.path);
+  const noTarget = live.length ? "select a file to add a job to" : "add a workflow first";
 
   function add(e: React.FormEvent) {
     e.preventDefault();
     if (!form || !target) return;
     const id = form.id.trim();
-    if (!store.addJob(target, id, form.runsOn.trim() || undefined).ok) return;
+    if (!store.addJob(target, id, form.uses ? { uses: callRef(owner, repo, form.uses) } : { runsOn: form.runsOn.trim() || undefined }).ok) return;
     const nid = nodeId(target, id);
     store.select({ fileKey: target, nodeId: nid });
     setForm(null);
@@ -47,7 +54,12 @@ export function Toolbar({ store, files }: { store: EditorStore; files: CiFile[] 
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 flex-wrap">
+      {onNewWorkflow && (
+        <Button size="sm" title="New workflow file" onClick={onNewWorkflow}>
+          + Workflow
+        </Button>
+      )}
       {form ? (
         <form onSubmit={add} className="flex items-center gap-1.5" aria-label={`New job in ${target ?? ""}`}>
           <Input
@@ -61,14 +73,21 @@ export function Toolbar({ store, files }: { store: EditorStore; files: CiFile[] 
             onChange={(e) => setForm({ ...form, id: e.target.value })}
             onKeyDown={(e) => e.key === "Escape" && setForm(null)}
           />
-          <Input aria-label="runs-on" placeholder="ubuntu-latest" className="w-36 mono" value={form.runsOn} onChange={(e) => setForm({ ...form, runsOn: e.target.value })} />
+          <Select aria-label="Job kind" className="text-[12px] py-0.5 w-40" value={form.uses} onChange={(e) => setForm({ ...form, uses: e.target.value })}>
+            <option value="">runs-on job</option>
+            {ciPaths.map((p) => <option key={p} value={p}>{`calls ${p.replace(".github/workflows/", "")}`}</option>)}
+          </Select>
+          {!form.uses && <Input aria-label="runs-on" placeholder="ubuntu-latest" className="w-36 mono" value={form.runsOn} onChange={(e) => setForm({ ...form, runsOn: e.target.value })} />}
           <Button type="submit" size="sm" disabled={!JOB_ID.test(form.id.trim())}>Add</Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => setForm(null)}>Cancel</Button>
         </form>
       ) : (
-        <Button size="sm" disabled={!target} title={target ? `Add a job to ${target.slice(CI.length + 1)}` : "No ci workflow"} onClick={() => setForm({ id: "", runsOn: "" })}>
-          + Job
-        </Button>
+        <>
+          <Button size="sm" disabled={!target} title={target ? `Add a job to ${target}` : noTarget} onClick={() => setForm({ id: "", runsOn: "", uses: "" })}>
+            + Job
+          </Button>
+          {!target && <span className="text-[11px] text-fg-subtle">{noTarget}</span>}
+        </>
       )}
       <Button size="sm" variant="danger" disabled={!selectedJob} onClick={() => selectedJob && confirmDeleteJobs(store, [selectedJob])}>
         Delete job

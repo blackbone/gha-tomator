@@ -2,7 +2,7 @@
  * Workflow YAML: read jobs with source ranges and patch the text in place.
  * Nothing is ever re-serialized: every edit replaces/inserts/removes a byte range of the original string.
  */
-import { isAlias, isMap, isScalar, isSeq, parseDocument, stringify, type Document, type Node, type Pair, type YAMLMap } from "yaml";
+import { Document as YDoc, isAlias, isMap, isScalar, isSeq, parseDocument, stringify, visit, type Document, type Node, type Pair, type YAMLMap } from "yaml";
 
 export type MatrixInfo = { kind: "static"; size: number } | { kind: "dynamic" } | null;
 export type JobInfo = {
@@ -20,11 +20,22 @@ export type JobInfo = {
   /** Number of `steps` items and `env` keys: 0 when absent or empty, undefined when set but not countable (alias, expression). */
   steps?: number;
   env?: number;
+  environment?: string;
+  /** Plain JS values of the structured keys (undefined when absent). */
+  with?: Record<string, unknown>;
+  envMap?: Record<string, unknown>;
+  stepList?: Record<string, unknown>[];
+  secretsInherit: boolean;
   /** Fields whose graph editing is blocked (alias/anchor/merge/flow style), with the reason. */
-  locked: Partial<Record<EditField | "needs" | "job", string>>;
+  locked: Partial<Record<EditField | BlockKey | "needs" | "job", string>>;
 };
-export type EditField = "name" | "if" | "runs-on" | "timeout-minutes";
-export type ParsedWorkflow = { ok: true; name?: string; jobs: JobInfo[]; on: unknown; runName?: string } | { ok: false; error: string };
+export type EditField = "name" | "if" | "runs-on" | "timeout-minutes" | "uses" | "environment";
+/** Job keys whose whole value is replaced by panel edits. */
+export type BlockKey = "with" | "env" | "steps" | "secrets";
+export type TopField = "name" | "run-name";
+export type ParsedWorkflow =
+  | { ok: true; name?: string; jobs: JobInfo[]; on: unknown; runName?: string; /** why `on:` can't be edited from the panel */ onLocked?: string; onComments: boolean; topLocked: Partial<Record<TopField, string>> }
+  | { ok: false; error: string };
 
 const parse = (text: string) => parseDocument(text, { keepSourceTokens: true, uniqueKeys: false });
 const keyOf = (p: Pair) => (isScalar(p.key) ? String(p.key.value) : undefined);
@@ -109,7 +120,7 @@ export function parseWorkflow(text: string): ParsedWorkflow {
     const v = p.value;
     const locked: JobInfo["locked"] = {};
     if (!isMap(v) || isAlias(v)) {
-      jobs.push({ id, line, needs: [], matrix: null, concurrency: false, steps: 0, env: 0, locked: { job: "job is not a block mapping" } });
+      jobs.push({ id, line, needs: [], matrix: null, concurrency: false, steps: 0, env: 0, secretsInherit: false, locked: { job: "job is not a block mapping" } });
       continue;
     }
     if (v.flow) locked.job = "flow-style job";
@@ -121,6 +132,13 @@ export function parseWorkflow(text: string): ParsedWorkflow {
       return pair?.value;
     };
     const needsNode = field("needs", true);
+    const block = (k: BlockKey) => {
+      const n = get(v, k)?.value;
+      const r = locked.job ?? (n && (isAlias(n) || (n as { anchor?: string }).anchor || hasAlias(n)) ? "uses an alias or anchor" : undefined);
+      if (r) locked[k] = r;
+      return n ? n.toJSON() : undefined;
+    };
+    const withV = block("with"), envV = block("env"), stepsV = block("steps"), secretsV = block("secrets");
     jobs.push({
       id,
       line,
@@ -134,10 +152,35 @@ export function parseWorkflow(text: string): ParsedWorkflow {
       concurrency: !!get(v, "concurrency"),
       steps: countOf(get(v, "steps")?.value),
       env: countOf(get(v, "env")?.value),
+      environment: scalarStr(field("environment")),
+      with: isObj(withV) ? withV : undefined,
+      envMap: isObj(envV) ? envV : undefined,
+      stepList: Array.isArray(stepsV) ? stepsV.map((x) => (isObj(x) ? x : {})) : undefined,
+      secretsInherit: secretsV === "inherit",
       locked,
     });
+    if (stepsV !== undefined && !Array.isArray(stepsV)) locked.steps ??= "steps is not a list";
+    if (withV !== undefined && !isObj(withV)) locked.with ??= "with is not a mapping";
+    if (envV !== undefined && !isObj(envV)) locked.env ??= "env is not a mapping";
+    if (secretsV !== undefined && secretsV !== "inherit") locked.secrets ??= "secrets is a mapping";
   }
-  return { ok: true, name: scalarStr(get(top, "name")?.value), jobs, on: (top.toJSON() as any)?.on, runName: scalarStr(get(top, "run-name")?.value) };
+  const onPair = get(top, "on");
+  const onN = onPair?.value;
+  const onLocked = onN && (isAlias(onN) || (onN as { anchor?: string }).anchor || hasAlias(onN)) ? "on: uses an alias or anchor" : undefined;
+  const topLocked: Partial<Record<TopField, string>> = {};
+  for (const k of ["name", "run-name"] as TopField[]) {
+    const r = lockReason(get(top, k)?.value);
+    if (r) topLocked[k] = r;
+  }
+  const onComments = !!onN?.range && /(^|\s)#/.test(text.slice(onN.range[0], onN.range[1]).replace(/(["'])(?:(?!\1).)*\1/g, ""));
+  return { ok: true, name: scalarStr(get(top, "name")?.value), jobs, on: (top.toJSON() as any)?.on, runName: scalarStr(get(top, "run-name")?.value), onLocked, onComments, topLocked };
+}
+
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+function hasAlias(n: Node): boolean {
+  let found = false;
+  visit(n, { Alias: () => ((found = true), visit.BREAK), Node: (_, x) => ((x as { anchor?: string }).anchor ? ((found = true), visit.BREAK) : undefined) });
+  return found;
 }
 
 class PatchError extends Error {}
@@ -212,7 +255,119 @@ export function setField(text: string, id: string, field: EditField, value: stri
 
 export const JOB_ID = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
-export function addJob(text: string, id: string, runsOn = "ubuntu-latest"): string {
+/** YAML text of a value as a block at `ind` (flow style for lists of scalars), no trailing newline. Null renders as nothing (`key:`). */
+export function dump(value: unknown, ind: string, step: string, eol = "\n"): string {
+  const d = new YDoc(value);
+  visit(d, { Seq: (_, n) => void (n.items.every((x) => isScalar(x)) && (n.flow = true)) });
+  return d
+    .toString({ indent: step.length, lineWidth: 0, nullStr: "", flowCollectionPadding: false })
+    .replace(/\n$/, "")
+    .split("\n")
+    .map((l) => (l ? ind + l : l))
+    .join(eol);
+}
+
+const isEmptyColl = (v: unknown) => (Array.isArray(v) ? !v.length : isObj(v) && !Object.keys(v).length);
+/** `key: value` lines at `ind`: scalars and empty collections inline, others as an indented block. */
+function keyBlock(key: string, value: unknown, ind: string, step: string, eol: string) {
+  if (value === null) return `${ind}${key}:${eol}`;
+  if (typeof value !== "object" || isEmptyColl(value)) return `${ind}${key}: ${dump(value, "", step).trim()}${eol}`;
+  return `${ind}${key}:${eol}${dump(value, ind + step, step, eol)}${eol}`;
+}
+
+/** Indent unit of the file: the column of the first nested key, 2 by default. */
+function stepOf(text: string, m: YAMLMap): string {
+  for (const p of m.items as Pair<Node, Node>[]) {
+    if (isMap(p.value) && !p.value.flow) {
+      const c = p.value.items[0] as Pair<Node> | undefined;
+      if (c?.key?.range && p.key?.range) return " ".repeat(Math.max(1, col(text, c.key.range[0]) - col(text, p.key.range[0])));
+    }
+  }
+  return "  ";
+}
+
+/**
+ * Replace the value of `key` in block mapping `m` (whole lines of the pair), insert it when missing
+ * (before `before` when given and present, else after the last key), or remove it when `value` is undefined.
+ */
+function setPair(text: string, m: YAMLMap, key: string, value: unknown, step: string, before?: string): string {
+  if (m.flow) throw new PatchError(`flow-style mapping: edit in the YAML tab`);
+  const eol = eolOf(text);
+  const pair = get(m, key);
+  if (pair) {
+    if (value === undefined) return removePair(text, pair);
+    const from = lineStart(text, pair.key!.range![0]);
+    const ind = text.slice(from, pair.key!.range![0]);
+    if (ind.trim()) throw new PatchError(`unexpected layout of ${key}: edit in the YAML tab`);
+    let end = pair.value?.range ? pair.value.range[1] : pair.key!.range![1];
+    while (end > from && /\s/.test(text[end - 1]!)) end--;
+    return splice(text, from, lineEndIncl(text, end), keyBlock(key, value, ind, step, eol));
+  }
+  if (value === undefined) return text;
+  const items = m.items as Pair<Node, Node>[];
+  const first = items[0];
+  if (!first?.key?.range) throw new PatchError("empty mapping: edit in the YAML tab");
+  const ind = " ".repeat(col(text, first.key.range[0]));
+  const anchor = before ? get(m, before) : undefined;
+  let at: number;
+  if (anchor) at = lineStart(text, anchor.key!.range![0]);
+  else {
+    const last = items[items.length - 1]!;
+    let end = last.value?.range ? last.value.range[1] : last.key!.range![1];
+    while (end > 0 && /\s/.test(text[end - 1]!)) end--;
+    at = lineEndIncl(text, end);
+  }
+  const pre = at === text.length && !text.endsWith("\n") ? eol : "";
+  return splice(text, at, at, pre + keyBlock(key, value, ind, step, eol));
+}
+
+function topMap(text: string) {
+  const doc = parse(text);
+  const err = docErrors(doc);
+  if (err) throw new PatchError(`YAML error: ${err}`);
+  if (!isMap(doc.contents)) throw new PatchError("top level is not a mapping");
+  return doc.contents;
+}
+
+/** Top-level `name` / `run-name`: scalar edit, insert before `on:`, or remove when empty. */
+export function setTopField(text: string, key: TopField, value: string): string {
+  const top = topMap(text);
+  const pair = get(top, key);
+  const v = value.trim();
+  if (pair) {
+    const reason = lockReason(pair.value);
+    if (reason) throw new PatchError(`${key} is ${reason}: edit in the YAML tab`);
+    if (scalarStr(pair.value) === v) return text;
+    if (!v) return removePair(text, pair);
+    const [a, b] = pair.value!.range!;
+    return splice(text, a, b, fmtScalar(v));
+  }
+  if (!v) return text;
+  return setPair(text, top, key, v, stepOf(text, top), key === "name" ? (get(top, "run-name") ? "run-name" : "on") : "jobs");
+}
+
+/** Replace the whole `on:` value (triggers panel). */
+export function setOn(text: string, on: unknown): string {
+  const top = topMap(text);
+  const pair = get(top, "on");
+  if (pair?.value && (isAlias(pair.value) || hasAlias(pair.value))) throw new PatchError("on: uses an alias or anchor: edit in the YAML tab");
+  return setPair(text, top, "on", on, stepOf(text, top), "jobs");
+}
+
+/** Replace (or insert / remove with undefined) a structured job key: `with`, `env`, `steps`, `secrets`. */
+export function setJobBlock(text: string, id: string, key: BlockKey, value: unknown): string {
+  const { job, jm } = jobCtx(text, id);
+  const cur = get(job, key)?.value;
+  if (cur && (isAlias(cur) || hasAlias(cur))) throw new PatchError(`${key} of ${id} uses an alias or anchor: edit in the YAML tab`);
+  if (value !== undefined && isEmptyColl(value) && key !== "steps") value = undefined;
+  return setPair(text, job, key, value, stepOf(text, jm));
+}
+
+export type NewJob = { runsOn?: string; uses?: string };
+
+export function addJob(text: string, id: string, kind: string | NewJob = "ubuntu-latest"): string {
+  const k: NewJob = typeof kind === "string" ? { runsOn: kind } : kind;
+  const runsOn = k.runsOn || "ubuntu-latest";
   if (!JOB_ID.test(id)) throw new PatchError(`invalid job id: ${id}`);
   const doc = parse(text);
   const err = docErrors(doc);
@@ -230,7 +385,10 @@ export function addJob(text: string, id: string, runsOn = "ubuntu-latest"): stri
     if (child?.key?.range) step = " ".repeat(Math.max(1, col(text, child.key.range[0]) - ind.length));
   }
   const i2 = ind + step;
-  const block = [`${ind}${id}:`, `${i2}runs-on: ${fmtScalar(runsOn)}`, `${i2}steps:`, `${i2}${step}- run: echo "TODO ${id}"`].join(eol) + eol;
+  const block = (k.uses
+    ? [`${ind}${id}:`, `${i2}uses: ${fmtScalar(k.uses)}`, `${i2}secrets: inherit`]
+    : [`${ind}${id}:`, `${i2}runs-on: ${fmtScalar(runsOn)}`, `${i2}steps:`, `${i2}${step}- run: echo "TODO ${id}"`]
+  ).join(eol) + eol;
   if (!firstPair) {
     // `jobs: {}` or `jobs:` with nothing: append after the jobs key line
     const jobsPair = (doc.contents as YAMLMap).items.find((p) => keyOf(p as Pair) === "jobs") as Pair<Node, Node>;
@@ -276,4 +434,33 @@ export function deleteJob(text: string, id: string): string {
 export function parseUses(uses?: string) {
   const m = uses && /^([\w.-]+)\/([\w.-]+)\/(\.github\/workflows\/[\w.-]+\.ya?ml)@(.+)$/.exec(uses);
   return m ? { owner: m[1]!, repo: m[2]!, path: m[3]!, ref: m[4]! } : null;
+}
+
+export const FILE_NAME = /^[\w.-]+\.ya?ml$/;
+export const callRef = (owner: string, repo: string, path: string, ref = "ci") => `${owner}/${repo}/${path}@${ref}`;
+
+/** New reusable workflow in `ci` (spec §6.4). */
+export function reusableTemplate(name: string): string {
+  return `name: ${fmtScalar(name)}
+on:
+  workflow_call:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ job.workflow_sha }}
+          path: .ci
+          sparse-checkout: scripts
+      - run: echo "TODO build"
+`;
+}
+
+/** New entry point on `branch` calling `uses` (spec §6.4); `manual` = workflow_dispatch, else push + pull_request on the branch. */
+export function entryTemplate(name: string, branch: string, uses: string | null, manual: boolean): string {
+  const on = manual ? "  workflow_dispatch:\n" : `  push:\n    branches: [${fmtScalar(branch)}]\n  pull_request:\n    branches: [${fmtScalar(branch)}]\n`;
+  const job = uses ? `  ci:\n    uses: ${fmtScalar(uses)}\n    secrets: inherit\n` : `  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "TODO ci"\n`;
+  return `name: ${fmtScalar(name)}\non:\n${on}jobs:\n${job}`;
 }

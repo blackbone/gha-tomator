@@ -1,5 +1,5 @@
 import { plural } from "@/lib/utils";
-import type { EditField, JobInfo } from "@shared/yaml/workflow";
+import type { BlockKey, EditField, JobInfo } from "@shared/yaml/workflow";
 
 export const FIELDS: { field: EditField; value: (j: JobInfo) => string | undefined }[] = [
   { field: "name", value: (j) => j.name },
@@ -7,6 +7,11 @@ export const FIELDS: { field: EditField; value: (j: JobInfo) => string | undefin
   { field: "if", value: (j) => j.if },
   { field: "timeout-minutes", value: (j) => j.timeout },
 ];
+/** Fields shown for a job: a reusable-workflow call has `uses` instead of runs-on/timeout/environment. */
+export const fieldsOf = (j: JobInfo): typeof FIELDS =>
+  j.uses
+    ? [FIELDS[0]!, { field: "uses", value: (x) => x.uses }, FIELDS[2]!]
+    : [...FIELDS, { field: "environment", value: (x) => x.environment }];
 
 /** `branch:path` file key → its parts (git refs cannot contain `:`). */
 export const splitFileKey = (fk: string) => {
@@ -15,8 +20,8 @@ export const splitFileKey = (fk: string) => {
 };
 
 /** Why a field (or `needs`) of the job can't be edited from the panel, or undefined when it can. */
-export function blockReason(job: JobInfo, field: EditField | "needs", { readonly, canWrite }: { readonly: boolean; canWrite: boolean }) {
-  if (readonly) return "read-only file: only ci workflows can be edited";
+export function blockReason(job: JobInfo, field: EditField | BlockKey | "needs", { readonly, canWrite }: { readonly: boolean; canWrite: boolean }) {
+  if (readonly) return "read-only file: not on a writable branch";
   if (!canWrite) return "write access required";
   // a reusable-workflow call accepts neither key next to `uses`
   if (job.uses && (field === "runs-on" || field === "timeout-minutes")) return "not allowed with uses";
@@ -27,10 +32,8 @@ export function blockReason(job: JobInfo, field: EditField | "needs", { readonly
 /** Read-only facts of the job shown under the editable fields. */
 export function readonlyFacts(job: JobInfo): string[] {
   return [
-    job.uses && `uses: ${job.uses}`,
     job.matrix && (job.matrix.kind === "static" ? `matrix: ${plural(job.matrix.size, "combination")}` : "matrix: dynamic"),
     job.concurrency && "concurrency: set",
-    `steps: ${job.steps ?? "set"} · env: ${job.env ?? "set"}`,
   ].filter((x): x is string => !!x);
 }
 

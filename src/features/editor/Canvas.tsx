@@ -5,7 +5,7 @@ import "@xyflow/react/dist/style.css";
 import "./flow.css";
 import { buildGraph, fileKey, splitNode } from "./model";
 import { edgeTypes, nodeTypes } from "./nodes";
-import { useEditor, type EditorStore } from "./store";
+import { useEditor, writableBranches, type EditorStore } from "./store";
 import { confirmDeleteJobs } from "./Toolbar";
 
 const DELETE_KEYS = ["Delete", "Backspace"];
@@ -14,9 +14,10 @@ export function Canvas({ store, tree, owner, repo, canWrite }: { store: EditorSt
   const texts = useEditor(store, (s) => s.texts);
   const positions = useEditor(store, (s) => s.positions);
   const highlight = useEditor(store, (s) => s.highlight);
+  const deleted = useEditor(store, (s) => s.deleted);
   const graph = useMemo(
-    () => buildGraph(tree.files.map((f) => ({ ...f, text: texts[fileKey(f)] ?? f.text })), positions, owner, repo, highlight, canWrite),
-    [tree, texts, positions, highlight, owner, repo, canWrite],
+    () => buildGraph(tree.files.filter((f) => !deleted.has(fileKey(f))).map((f) => ({ ...f, text: texts[fileKey(f)] ?? f.text })), positions, owner, repo, highlight, canWrite, writableBranches(tree)),
+    [tree, texts, deleted, positions, highlight, owner, repo, canWrite],
   );
   // Drag frames stay local; the store only gets the final position, which rebuilds the graph once.
   const [nodes, setNodes] = useState(graph.nodes);

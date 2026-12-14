@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { HonoEnv } from "../env";
 import { gh, GhError, graphql } from "../gh";
 import { writeLimit } from "../guard";
-import { b64, buildCiTree, CI, classifyPublishError, isSamePublish, prBranchName, prBranchRe, type RestCommit, serverValidate, validatePaths } from "../publish";
+import { b64, buildCiTree, CI, classifyPublishError, isSamePublish, prBranchName, prBranchRe, type RestCommit, serverValidate, validatePaths, writableBranch } from "../publish";
 import { PublishBody, type PublishResult } from "../../shared/schemas";
 
 const blobFrag = `... on Blob { oid text isBinary isTruncated byteSize }`;
@@ -41,14 +41,14 @@ type EditRefs = { repository: { refs: { pageInfo: { hasNextPage: boolean; endCur
  * Every branch named like the login's PR branches, all pages: the tip and the open PR come in the same query, so there is no per-branch or per-PR call.
  * shortcut: the first 10 open PRs of a head name are read to skip fork PRs with the same branch name, page them if forks ever open more.
  */
-async function editRefs(c: any, o: string, r: string, login: string) {
+async function editRefs(c: any, o: string, r: string, login: string, base: string) {
   const re = prBranchRe(login);
   const out: EditRef[] = [];
   for (let after: string | null = null; ; ) {
     const d: EditRefs = await graphql<EditRefs>(
       c,
-      `query($o:String!,$r:String!,$q:String!,$after:String){repository(owner:$o,name:$r){refs(refPrefix:"refs/heads/",query:$q,first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name target{oid ... on Commit{message committedDate parents(first:2){nodes{oid}} author{user{databaseId}}}} associatedPullRequests(states:OPEN,baseRefName:"${CI}",first:10){nodes{number url isCrossRepository}}}}}}`,
-      { o, r, q: `ci-edit/${login}-`, after },
+      `query($o:String!,$r:String!,$q:String!,$base:String!,$after:String){repository(owner:$o,name:$r){refs(refPrefix:"refs/heads/",query:$q,first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name target{oid ... on Commit{message committedDate parents(first:2){nodes{oid}} author{user{databaseId}}}} associatedPullRequests(states:OPEN,baseRefName:$base,first:10){nodes{number url isCrossRepository}}}}}}`,
+      { o, r, q: `ci-edit/${login}-`, base, after },
     );
     const { nodes, pageInfo } = d.repository.refs;
     out.push(...nodes.filter((n) => re.test(n.name)));
@@ -63,8 +63,9 @@ export const ci = new Hono<HonoEnv>()
     const d = await graphql<any>(
       c,
       `query($o:String!,$r:String!){repository(owner:$o,name:$r){
-        defaultBranchRef{name}
+        defaultBranchRef{name target{oid}}
         ciRef: ref(qualifiedName:"refs/heads/${CI}"){target{oid}}
+        releaseRef: ref(qualifiedName:"refs/heads/release"){target{oid}}
         ci: object(expression:"${CI}:.github/workflows"){${treeFrag}}
         layout: object(expression:"${CI}:.github/ci-graph.json"){${blobFrag}}
         release: object(expression:"release:.github/workflows"){${treeFrag}}
@@ -91,18 +92,23 @@ export const ci = new Hono<HonoEnv>()
     const p = PublishBody.safeParse(await c.req.json().catch(() => null));
     if (!p.success) return c.json({ error: "bad request", issues: p.error.issues }, 400);
     const body = p.data;
-    const bad = validatePaths(body.files.map((f) => f.path));
+    const branch = body.branch;
+    if (branch !== CI) {
+      const def = (await gh<{ default_branch: string }>(c, `/repos/${o}/${r}`)).default_branch;
+      if (!writableBranch(branch, def)) return c.json({ error: "branch not allowed", message: `${branch}: only ${CI}, ${def} and release can be written` }, 400);
+    }
+    const bad = validatePaths(body.files.map((f) => f.path), branch);
     if (bad) return c.json({ error: "path not allowed", message: bad }, 400);
     // Sequential with early exit: schema parsing is sync CPU work, and a bad file stops the rest.
     for (const f of body.files) {
       const err = f.content === null ? null : await serverValidate(f.path, f.content);
       if (err) return c.json({ error: "invalid", message: err }, 422);
     }
-    const ciHead = () => gh<{ object: { sha: string } }>(c, `/repos/${o}/${r}/git/ref/heads/${CI}`).then((x) => x.object.sha);
-    const stale = (head: string | null) => c.json({ error: "stale", message: `${CI} has moved since you loaded it.`, head }, 409);
+    const ciHead = () => gh<{ object: { sha: string } }>(c, `/repos/${o}/${r}/git/ref/heads/${encodeURIComponent(branch)}`).then((x) => x.object.sha);
+    const stale = (head: string | null) => c.json({ error: "stale", message: `${branch} has moved since you loaded it.`, head }, 409);
     try {
       if (body.mode === "commit") {
-        const res = await commit(c, o, r, CI, body.baseHead, body);
+        const res = await commit(c, o, r, branch, body.baseHead, body);
         return c.json<PublishResult>({ mode: "commit", oid: res.oid, url: res.url });
       }
       // The PR must be based on `ci` (spec 7.1): a baseHead that is not the current ci HEAD is stale.
@@ -113,7 +119,7 @@ export const ci = new Hono<HonoEnv>()
       const { uid, login } = c.get("session");
       /** Own branches whose tip is exactly this publish (by this user, on baseHead, this title and files; the file list comes from REST, only for tips that got this far), earliest commit first. */
       const match = async () => {
-        const refs = await editRefs(c, o, r, login);
+        const refs = await editRefs(c, o, r, login, branch);
         const same: EditRef[] = [];
         for (const b of refs) {
           const t = b.target;
@@ -124,8 +130,8 @@ export const ci = new Hono<HonoEnv>()
         return { refs, same: same.sort((a, b) => at(a) - at(b) || (a.name < b.name ? -1 : 1)) };
       };
       let { refs, same } = await match();
-      let branch = same[0]?.name;
-      if (!branch) {
+      let prBranch = same[0]?.name;
+      if (!prBranch) {
         const createRef = (name: string): Promise<string> => gh(c, `/repos/${o}/${r}/git/refs`, { method: "POST", body: JSON.stringify({ ref: `refs/heads/${name}`, sha: body.baseHead }) }).then(() => name);
         const name = prBranchName(login, new Date());
         // A branch of ours still on baseHead is a publish that stopped before its commit: reuse it rather than leave it behind.
@@ -143,18 +149,18 @@ export const ci = new Hono<HonoEnv>()
         // shortcut: two such commits within the same second can still pick different branches, needs a lock (KV/DO) to close.
         ({ same } = await match());
         if (!same.length && moved) throw moved;
-        branch = same[0]?.name ?? created;
+        prBranch = same[0]?.name ?? created;
       }
       const open = same.flatMap((b) => b.associatedPullRequests.nodes.filter((p) => !p.isCrossRepository).map((p) => ({ ...p, branch: b.name })))[0];
       if (open) return c.json<PublishResult>({ mode: "pr", url: open.url, number: open.number, branch: open.branch });
       const pulls = `/repos/${o}/${r}/pulls`;
-      const pr = await gh<{ html_url: string; number: number }>(c, pulls, { method: "POST", body: JSON.stringify({ title, body: rest.join("\n").trim() || "Edited in gha-tomator.", head: branch, base: CI }) }).catch(async (e) => {
+      const pr = await gh<{ html_url: string; number: number }>(c, pulls, { method: "POST", body: JSON.stringify({ title, body: rest.join("\n").trim() || "Edited in gha-tomator.", head: prBranch, base: branch }) }).catch(async (e) => {
         // 422 "A pull request already exists": a concurrent retry opened it first; answer with that one.
-        const open = e instanceof GhError && e.status === 422 ? await gh<{ html_url: string; number: number }[]>(c, `${pulls}?state=open&base=${CI}&head=${o}:${branch}`) : [];
+        const open = e instanceof GhError && e.status === 422 ? await gh<{ html_url: string; number: number }[]>(c, `${pulls}?state=open&base=${encodeURIComponent(branch)}&head=${o}:${prBranch}`) : [];
         if (!open[0]) throw e;
         return open[0];
       });
-      return c.json<PublishResult>({ mode: "pr", url: pr.html_url, number: pr.number, branch });
+      return c.json<PublishResult>({ mode: "pr", url: pr.html_url, number: pr.number, branch: prBranch });
     } catch (e) {
       if (!(e instanceof GhError)) throw e;
       const kind = classifyPublishError(e);

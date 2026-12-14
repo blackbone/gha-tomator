@@ -66,6 +66,30 @@ describe("Editor", () => {
     expect(screen.queryByText("Publish…")).toBeNull();
   });
 
+  it("empty repo: hints, creates a ci workflow and an entry point, publishes each branch separately", async () => {
+    const empty: CiTree = { skipped: [], baseHead: HEAD, defaultBranch: "master", heads: { ci: HEAD, master: "m".repeat(40) }, layout: null, files: [] };
+    m.api.mockResolvedValue(empty);
+    const router = show();
+    expect(await screen.findByText(/No workflows yet/)).toBeTruthy();
+    expect(screen.getByText(/No reusable workflows yet/)).toBeTruthy();
+    expect(screen.getByText(/No entry points/)).toBeTruthy();
+    expect(screen.getByText("add a workflow first")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "+ Workflow in ci" }));
+    const dlg = within(screen.getByRole("dialog"));
+    fireEvent.change(dlg.getByPlaceholderText("build.yml"), { target: { value: "build.yml" } });
+    fireEvent.click(dlg.getByText("Create"));
+    fireEvent.click(screen.getByRole("button", { name: "New workflow in master" }));
+    const dlg2 = within(screen.getByRole("dialog"));
+    fireEvent.change(dlg2.getByPlaceholderText("checks.yml"), { target: { value: "checks.yml" } });
+    fireEvent.click(dlg2.getByText("Create"));
+    const text = m.store!.getState().texts["master:.github/workflows/checks.yml"]!;
+    expect(text).toContain("uses: acme/app/.github/workflows/build.yml@ci");
+    expect(m.store!.changedFiles().map((f) => `${f.branch}:${f.path}`)).toEqual(["ci:.github/workflows/build.yml", "master:.github/workflows/checks.yml"]);
+    await act(() => router.navigate("/acme/app/editor/publish"));
+    expect(await screen.findByText("Publish to ci")).toBeTruthy();
+    expect(screen.getByText("Publish to master")).toBeTruthy();
+  });
+
   it("creates the missing ci branch, then opens the editor", async () => {
     m.api.mockResolvedValueOnce(tree(null)).mockResolvedValueOnce({ ok: true });
     show();
@@ -105,7 +129,7 @@ describe("Editor", () => {
 
   it("goes to a file: selects its group and fits the view to it", async () => {
     show();
-    fireEvent.click(await screen.findByText("release: main.yml"));
+    fireEvent.click(await screen.findByTitle("release:.github/workflows/main.yml"));
     expect(m.fitView).toHaveBeenCalledWith({ nodes: [{ id: "release:.github/workflows/main.yml" }], padding: 0.2 });
     expect(m.store!.getState().selection).toEqual({ fileKey: "release:.github/workflows/main.yml" });
   });
@@ -116,7 +140,7 @@ describe("Editor", () => {
     fireEvent.click(yamlTab);
     expect(yamlTab.getAttribute("aria-selected")).toBe("true");
     expect(await screen.findByText("ci:.github/workflows/build.yml")).toBeTruthy();
-    fireEvent.click(screen.getByText("release: main.yml"));
+    fireEvent.click(screen.getByTitle("release:.github/workflows/main.yml"));
     expect(screen.getByText("release:.github/workflows/main.yml")).toBeTruthy();
     expect(m.fitView).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("tab", { name: "Graph" }));
@@ -179,7 +203,7 @@ describe("Editor", () => {
     const router = show();
     expect(await screen.findByText("1 change in 1 file")).toBeTruthy();
     expect(screen.getByText("build.yml").parentElement!.textContent).toContain("modified");
-    expect(m.store!.changedFiles()).toEqual([{ path: ".github/workflows/build.yml", before: BUILD, after }]);
+    expect(m.store!.changedFiles()).toEqual([{ branch: "ci", path: ".github/workflows/build.yml", before: BUILD, after }]);
     fireEvent.click(screen.getByText("Publish…"));
     expect(router.state.location.pathname).toBe("/acme/app/editor/publish");
     expect(await screen.findByText("Publish to ci")).toBeTruthy();
@@ -195,7 +219,7 @@ describe("Editor", () => {
     act(() => void m.store!.move("ci:.github/workflows/build.yml#lint", 500, 600));
     const sent = m.store!.changedFiles();
     expect(sent.map((f) => f.path)).toEqual([".github/ci-graph.json"]);
-    expect(JSON.parse(sent[0]!.after).nodes["ci:.github/workflows/build.yml#lint"]).toEqual({ x: 500, y: 600 });
+    expect(JSON.parse(sent[0]!.after!).nodes["ci:.github/workflows/build.yml#lint"]).toEqual({ x: 500, y: 600 });
   });
 });
 
@@ -577,12 +601,12 @@ describe("Publish screen", () => {
 });
 
 describe("FileList", () => {
-  it("lists ci files first, then read-only entry points, and goes to a file on click", () => {
+  it("lists ci files first, then entry points per branch, and goes to a file on click", () => {
     const onGo = vi.fn();
     render(<FileList files={files} changed={new Set(["ci:.github/workflows/deploy.yml"])} onGo={onGo} />);
     const items = screen.getAllByRole("button").map((b) => b.textContent);
-    expect(items).toEqual(["build.yml", "deploy.yml●modified", "master: main.yml", "release: main.yml"]);
-    fireEvent.click(screen.getByText("release: main.yml"));
+    expect(items).toEqual(["build.yml", "deploy.yml●modified", "main.yml", "main.yml"]);
+    fireEvent.click(screen.getByTitle("release:.github/workflows/main.yml"));
     expect(onGo).toHaveBeenCalledWith("release:.github/workflows/main.yml");
   });
 });
