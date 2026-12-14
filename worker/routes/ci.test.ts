@@ -351,3 +351,28 @@ describe("POST /publish", () => {
     });
   });
 });
+
+describe("POST /ci-branch", () => {
+  const create = () => app.request("/r/o/r/ci-branch", { method: "POST" }, {});
+  const git = (refs: Reply) => (c: Call): Reply => (c.path.endsWith("/git/trees") ? [201, { sha: "t" }] : c.path.endsWith("/git/commits") ? [201, { sha: "k" }] : refs);
+
+  it("creates a placeholder tree, a root commit and refs/heads/ci", async () => {
+    const calls = stub(git([201, {}]));
+    const res = await create();
+    expect(res.status).toBe(200);
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /repos/o/r/git/trees", "POST /repos/o/r/git/commits", "POST /repos/o/r/git/refs"]);
+    expect(calls[0]!.body).toEqual({ tree: [{ path: ".github/workflows/.gitkeep", mode: "100644", type: "blob", content: "" }] });
+    expect(calls[1]!.body).toMatchObject({ tree: "t", parents: [] });
+    expect(calls[2]!.body).toEqual({ ref: "refs/heads/ci", sha: "k" });
+  });
+
+  it("an existing ci ref is success", async () => {
+    stub(git([422, { message: "Reference already exists" }]));
+    expect((await create()).status).toBe(200);
+  });
+
+  it("passes GitHub's 403 through", async () => {
+    stub(() => [403, { message: "Resource not accessible by integration" }]);
+    expect((await create()).status).toBe(403);
+  });
+});
