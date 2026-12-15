@@ -1,22 +1,18 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { Play } from "lucide-react";
-import { api } from "@/api/client";
 import { ErrorText } from "@/components/ErrorText";
-import type { Run, Workflow } from "@/api/types";
 import { Page } from "@/components/Layout";
 import { Alert, Button, Empty, Input, Section, Select } from "@/components/ui";
 import { Freshness } from "@/components/Freshness";
 import { useBranches, useRepo, useRepoParams } from "@/features/repo";
 import { RunsTable } from "@/features/runs/RunsTable";
 import { DispatchForm } from "@/features/dispatch/DispatchForm";
-import { every, useNow } from "@/lib/poll";
+import { useNow } from "@/lib/poll";
 import { cn } from "@/lib/utils";
-
-const POLL = 20;
-const EVENTS = ["push", "pull_request", "workflow_dispatch", "schedule", "release"];
-const STATUSES = ["queued", "in_progress", "completed", "success", "failure", "cancelled", "skipped"];
+import { useWebMcpTools } from "@/lib/webmcp";
+import { actionsTools, activeWorkflows, EVENTS, POLL, runsParams, runsQuery, STATUSES, workflowsQuery, type RunFilters } from "./tools";
 
 /** One Actions screen: workflows on the left; runs with filters and the dispatch form on the right. */
 export function Actions() {
@@ -24,27 +20,40 @@ export function Actions() {
   const repoQ = useRepo();
   const branches = useBranches();
   const [sp, setSp] = useSearchParams();
+  const qc = useQueryClient();
+  const nav = useNavigate();
   const now = useNow(5000);
-  const set = (patch: Record<string, string | null>) => {
-    const n = new URLSearchParams(sp);
-    for (const [k, v] of Object.entries(patch)) v ? n.set(k, v) : n.delete(k);
-    setSp(n);
-  };
-  const wfId = sp.get("workflow");
-  const branch = sp.get("branch") ?? "";
-  const sha = sp.get("sha") ?? "";
-  const event = sp.get("event") ?? "";
-  const status = sp.get("status") ?? "";
+  // Functional update: two changes before the next render (e.g. from agent tools) both land.
+  const set = (patch: Record<string, string | null>) =>
+    setSp((prev) => {
+      const n = new URLSearchParams(prev);
+      for (const [k, v] of Object.entries(patch)) v ? n.set(k, v) : n.delete(k);
+      return n;
+    });
+  const filters: RunFilters = { workflow: sp.get("workflow") ?? "", branch: sp.get("branch") ?? "", event: sp.get("event") ?? "", status: sp.get("status") ?? "", sha: sp.get("sha") ?? "" };
+  const { branch, sha, event, status } = filters;
   const [shaInput, setShaInput] = useState(sha);
   const showForm = sp.get("run") === "1";
 
-  const wfs = useQuery({ queryKey: ["workflows", owner, repo], queryFn: () => api<{ default_branch: string; workflows: Workflow[] }>(`${base}/workflows`), staleTime: 60_000 });
-  const list = (wfs.data?.workflows ?? []).filter((w) => w.state === "active").sort((a, b) => a.name.localeCompare(b.name));
-  const sel = list.find((w) => String(w.id) === wfId);
-  const qs = new URLSearchParams({ per_page: "30", ...(sel && { workflow: String(sel.id) }), ...(branch && { branch }), ...(sha && { head_sha: sha }), ...(event && { event }), ...(status && { status }) });
-  const runs = useQuery({ queryKey: ["runs", owner, repo, qs.toString()], queryFn: () => api<{ runs: Run[] }>(`${base}/runs?${qs}`), refetchInterval: every(POLL * 1000) });
+  const wfs = useQuery(workflowsQuery(owner, repo, base));
+  const list = activeWorkflows(wfs.data);
+  const sel = list.find((w) => String(w.id) === filters.workflow);
+  const runs = useQuery(runsQuery(owner, repo, base, runsParams(filters, list).toString()));
   const canWrite = !!repoQ.data?.permissions?.push;
   const defaultBranch = repoQ.data?.default_branch ?? wfs.data?.default_branch ?? "main";
+
+  useWebMcpTools(
+    actionsTools({
+      qc, owner, repo, base, filters,
+      branches: branches.data?.map((b) => b.name),
+      runs: runs.data?.runs,
+      apply: (f) => {
+        setShaInput(f.sha);
+        set({ workflow: f.workflow || null, branch: f.branch || null, event: f.event || null, status: f.status || null, sha: f.sha || null, ...(f.workflow !== filters.workflow && { run: null }) });
+      },
+      open: (id) => nav(`/${owner}/${repo}/runs/${id}`),
+    }),
+  );
 
   const item = (active: boolean) => cn("w-full text-left px-4 py-2 border-b border-border-soft last:border-b-0 flex items-center gap-2 cursor-pointer hover:bg-panel", active && "bg-muted");
   return (
@@ -96,8 +105,15 @@ export function Actions() {
               <option value="">All statuses</option>
               {STATUSES.map((v) => <option key={v}>{v}</option>)}
             </Select>
-            <form onSubmit={(e) => { e.preventDefault(); set({ sha: shaInput.trim() || null }); }}>
-              <Input aria-label="Commit SHA" className="mono w-56" placeholder="Filter by commit SHA" value={shaInput} onChange={(e) => setShaInput(e.target.value)} />
+            <form
+              toolname="filter_runs_by_commit"
+              tooldescription="Fills the commit SHA filter of the run list on the Actions screen. The user presses Enter to apply it."
+              onSubmit={(e) => { e.preventDefault(); set({ sha: shaInput.trim() || null }); }}
+            >
+              <Input
+                name="sha" aria-label="Commit SHA" className="mono w-56" placeholder="Filter by commit SHA" value={shaInput} onChange={(e) => setShaInput(e.target.value)}
+                toolparamdescription="Head commit SHA of the runs to show (hex); empty clears the filter."
+              />
             </form>
             {(branch || sha || event || status) && <Button variant="ghost" size="sm" onClick={() => { setShaInput(""); set({ branch: null, sha: null, event: null, status: null }); }}>Clear filters</Button>}
             <div className="flex-1" />

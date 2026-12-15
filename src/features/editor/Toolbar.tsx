@@ -61,11 +61,19 @@ export function Toolbar({ store, files, owner = "", repo = "", onNewWorkflow }: 
         </Button>
       )}
       {form ? (
-        <form onSubmit={add} className="flex items-center gap-1.5" aria-label={`New job in ${target ?? ""}`}>
+        <form
+          onSubmit={add}
+          toolname="add_job"
+          tooldescription={`Fill the Add job form: adds a job to ${target ?? "the selected workflow"} in the local editor draft. The user reviews and clicks Add; nothing is published until the user publishes.`}
+          className="flex items-center gap-1.5"
+          aria-label={`New job in ${target ?? ""}`}
+        >
           <Input
             autoFocus
             required
             aria-label="Job id"
+            name="id"
+            toolparamdescription="Job id: letters, digits, _ and -; starts with a letter or _; unique in the workflow"
             placeholder="job-id"
             title="Letters, digits, _ and -; starts with a letter or _"
             className="w-32 mono"
@@ -73,11 +81,11 @@ export function Toolbar({ store, files, owner = "", repo = "", onNewWorkflow }: 
             onChange={(e) => setForm({ ...form, id: e.target.value })}
             onKeyDown={(e) => e.key === "Escape" && setForm(null)}
           />
-          <Select aria-label="Job kind" className="text-[12px] py-0.5 w-40" value={form.uses} onChange={(e) => setForm({ ...form, uses: e.target.value })}>
+          <Select aria-label="Job kind" name="uses" toolparamdescription={`Job kind: empty for a runs-on job, or a ${CI} workflow path to call as a reusable workflow job`} className="text-[12px] py-0.5 w-40" value={form.uses} onChange={(e) => setForm({ ...form, uses: e.target.value })}>
             <option value="">runs-on job</option>
             {ciPaths.map((p) => <option key={p} value={p}>{`calls ${p.replace(".github/workflows/", "")}`}</option>)}
           </Select>
-          {!form.uses && <Input aria-label="runs-on" placeholder="ubuntu-latest" className="w-36 mono" value={form.runsOn} onChange={(e) => setForm({ ...form, runsOn: e.target.value })} />}
+          {!form.uses && <Input aria-label="runs-on" name="runsOn" toolparamdescription="Runner label for runs-on, e.g. ubuntu-latest; empty uses the default" placeholder="ubuntu-latest" className="w-36 mono" value={form.runsOn} onChange={(e) => setForm({ ...form, runsOn: e.target.value })} />}
           <Button type="submit" size="sm" disabled={!JOB_ID.test(form.id.trim())}>Add</Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => setForm(null)}>Cancel</Button>
         </form>

@@ -30,32 +30,36 @@ export function NewWorkflow({ store, owner, repo, branch: initial, onClose }: { 
 
   return (
     <div role="dialog" aria-modal="true" aria-label="New workflow" className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onKeyDown={(e) => e.key === "Escape" && onClose()}>
-      <form onSubmit={create} className="w-[420px] max-w-full bg-panel border border-border rounded-lg p-4 flex flex-col gap-3 text-[13px]">
+      <form
+        onSubmit={create}
+        toolname="new_workflow"
+        tooldescription="Fill the New workflow form: adds a workflow file to the local editor draft. The user reviews and clicks Create; nothing is published until the user publishes."
+        className="w-[420px] max-w-full bg-panel border border-border rounded-lg p-4 flex flex-col gap-3 text-[13px]">
         <h2 className="m-0 text-[15px] font-semibold">New workflow</h2>
         <label className="flex flex-col gap-1 text-xs text-fg-muted">
           Branch
-          <Select value={branch} onChange={(e) => setBranch(e.target.value)}>
+          <Select name="branch" toolparamdescription={`Branch to add the file to: ${CI} for a reusable workflow, any other listed branch for an entry point`} value={branch} onChange={(e) => setBranch(e.target.value)}>
             {branches.map((b) => <option key={b} value={b}>{b === CI ? `${CI} (reusable workflow)` : `${b} (entry point)`}</option>)}
           </Select>
         </label>
         <label className="flex flex-col gap-1 text-xs text-fg-muted">
           File name
-          <Input autoFocus required className="mono" placeholder={entry ? "checks.yml" : "build.yml"} value={file} onChange={(e) => setFile(e.target.value)} />
+          <Input autoFocus required name="file" toolparamdescription="File name in .github/workflows: letters, digits, . _ -, ending .yml" className="mono" placeholder={entry ? "checks.yml" : "build.yml"} value={file} onChange={(e) => setFile(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1 text-xs text-fg-muted">
           name:
-          <Input placeholder={file.replace(/\.ya?ml$/, "") || "build"} value={name} onChange={(e) => setName(e.target.value)} />
+          <Input name="name" toolparamdescription="Optional workflow name: value; defaults to the file name without .yml" placeholder={file.replace(/\.ya?ml$/, "") || "build"} value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         {entry && (
           <>
             <fieldset className="border-0 p-0 m-0 flex flex-col gap-1 text-[12px]">
               <legend className="text-xs text-fg-muted mb-1">Runs on</legend>
-              <label className="flex items-center gap-2"><input type="radio" checked={!manual} onChange={() => setManual(false)} /> push and pull requests to <span className="mono">{branch}</span></label>
-              <label className="flex items-center gap-2"><input type="radio" checked={manual} onChange={() => setManual(true)} /> manual run (workflow_dispatch)</label>
+              <label className="flex items-center gap-2"><input type="radio" name="trigger" value="push" toolparamdescription="When the entry workflow runs: push for pushes and pull requests to the branch, manual for workflow_dispatch" checked={!manual} onChange={() => setManual(false)} /> push and pull requests to <span className="mono">{branch}</span></label>
+              <label className="flex items-center gap-2"><input type="radio" name="trigger" value="manual" toolparamdescription="When the entry workflow runs: push for pushes and pull requests to the branch, manual for workflow_dispatch" checked={manual} onChange={() => setManual(true)} /> manual run (workflow_dispatch)</label>
             </fieldset>
             <label className="flex flex-col gap-1 text-xs text-fg-muted">
               Calls ci workflow
-              <Select value={calls} onChange={(e) => setCalls(e.target.value)}>
+              <Select name="calls" toolparamdescription={`${CI} workflow the entry workflow calls, or empty for a plain job`} value={calls} onChange={(e) => setCalls(e.target.value)}>
                 {ciFiles.map((p) => <option key={p} value={p}>{p.replace(".github/workflows/", "")}</option>)}
                 <option value="">none (plain job)</option>
               </Select>
