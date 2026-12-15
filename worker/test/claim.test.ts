@@ -139,9 +139,9 @@ describe("POST /agent/identity/claim", () => {
     ["a plain challenge", { code_challenge_method: "plain" }],
     ["a short challenge", { code_challenge: "abc" }],
   ])("rejects %s", async (_, body) => {
-    const { res } = await startClaim("octo", body);
+    const { res, c } = await startClaim("octo", body);
     expect(res.status).toBe(400);
-    expect((await res.json<any>()).error).toBe("invalid_request");
+    expect((c as unknown as { error: string }).error).toBe("invalid_request");
   });
 
   it("rejects an unknown or tampered claim token and an expired one", async () => {
