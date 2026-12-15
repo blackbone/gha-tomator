@@ -57,7 +57,7 @@ const withQuery = (uri: string, q: Record<string, string | undefined>) => {
   return u.toString();
 };
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+export const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 const page = (c: Context, body: string, status = 200) =>
   c.html(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gha-tomator</title>
