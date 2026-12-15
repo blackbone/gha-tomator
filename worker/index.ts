@@ -14,6 +14,7 @@ import { mcp, serverCard } from "./mcp";
 import { cors } from "hono/cors";
 import { aiCatalog, apiCatalog, discovery } from "./discovery";
 import { searchRoute } from "./search";
+import { claim } from "./claim";
 
 const api = new Hono<HonoEnv>()
   .use(async (c, next) => {
@@ -39,7 +40,8 @@ const app: Hono<HonoEnv> = new Hono<HonoEnv>()
     // Pages that set their own (OAuth consent) keep it.
     if (!c.res.headers.has("Content-Security-Policy")) c.header("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com data:; style-src 'self' 'unsafe-inline'; connect-src 'self'");
     c.header("X-Content-Type-Options", "nosniff");
-    c.header("Referrer-Policy", "same-origin");
+    // Pages that must not leak even a same-origin referrer (manual code handoff) set their own.
+    if (!c.res.headers.has("Referrer-Policy")) c.header("Referrer-Policy", "same-origin");
   })
   .route("/auth", auth)
   // Public discovery GETs answer before the session middleware in `api`.
@@ -52,6 +54,7 @@ const app: Hono<HonoEnv> = new Hono<HonoEnv>()
   .get("/.well-known/mcp/server-card.json", serverCard)
   .get("/.well-known/search", searchRoute)
   .route("/oauth", oauth)
+  .route("/agent", claim)
   .use("/mcp", cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type", "Mcp-Protocol-Version", "Mcp-Session-Id"], exposeHeaders: ["WWW-Authenticate", "Mcp-Session-Id"] }))
   // Tools call /api in-process with the caller's bearer token.
   .post("/mcp", (c) =>

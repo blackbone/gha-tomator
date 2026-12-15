@@ -1,15 +1,28 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { HonoEnv, Session } from "./env";
 import { b64u, clearCookie, getSealed, setSealed } from "./session";
-import { csrf } from "./guard";
+import { authLimit, csrf } from "./guard";
 import { safeBack, signInErrorUrl, type SignInError } from "../shared/auth";
 import { mcpCallback, type McpAuthReq } from "./oauth";
+import { claimCallback, type ClaimReq } from "./claim";
 
 export const rand = (n = 32) => b64u(crypto.getRandomValues(new Uint8Array(n)));
 export async function s256(v: string) {
   return b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v))));
 }
 export const redirectUri = (url: string) => new URL("/auth/callback", url).toString();
+
+/** The sealed `oauth` cookie between a GitHub sign-in and `/auth/callback`: a browser sign-in, a redirect client (`mcp`) or a manual Auth.md claim (`claim`). */
+export type SignIn = { state: string; verifier: string; back: string; mcp?: McpAuthReq; claim?: ClaimReq };
+
+/** Seals a fresh state and PKCE verifier with `saved` into the `oauth` cookie; returns GitHub's authorize URL. `login` suggests the account to GitHub. */
+export async function startGitHub(c: Context<HonoEnv>, saved: Omit<SignIn, "state" | "verifier">, login?: string) {
+  const state = rand(), verifier = rand(48);
+  await setSealed(c, "oauth", { ...saved, state, verifier } satisfies SignIn, 600);
+  const u = new URL("https://github.com/login/oauth/authorize");
+  u.search = new URLSearchParams({ client_id: c.env.GITHUB_CLIENT_ID, redirect_uri: redirectUri(c.req.url), state, code_challenge: await s256(verifier), code_challenge_method: "S256", ...(login && { login }) }).toString();
+  return u.toString();
+}
 
 /** Classifies the callback query before any network call; null = state is ours, go exchange `code`. */
 export function callbackCheck(q: { code?: string; state?: string; error?: string }, saved: { state: string } | null): SignInError | "restart" | null {
@@ -47,22 +60,13 @@ export async function fetchUser(tok: string) {
 }
 
 export const auth = new Hono<HonoEnv>()
-  .use(async (c, next) => {
-    const ok = await c.env.RL_AUTH?.limit({ key: c.req.header("cf-connecting-ip") ?? "local" });
-    if (ok && !ok.success) return c.text("Too many requests", 429, { "Retry-After": "60" });
-    await next();
-  })
-  .get("/login", async (c) => {
-    const state = rand(), verifier = rand(48);
-    await setSealed(c, "oauth", { state, verifier, back: c.req.query("back") ?? "/" }, 600);
-    const u = new URL("https://github.com/login/oauth/authorize");
-    u.search = new URLSearchParams({ client_id: c.env.GITHUB_CLIENT_ID, redirect_uri: redirectUri(c.req.url), state, code_challenge: await s256(verifier), code_challenge_method: "S256" }).toString();
-    return c.redirect(u.toString());
-  })
+  .use(authLimit)
+  .get("/login", async (c) => c.redirect(await startGitHub(c, { back: c.req.query("back") ?? "/" })))
   .get("/callback", async (c) => {
-    const o = await getSealed<{ state: string; verifier: string; back: string; mcp?: McpAuthReq }>(c, "oauth");
+    const o = await getSealed<SignIn>(c, "oauth");
     clearCookie(c, "oauth");
-    if (o?.mcp) return mcpCallback(c, o as Required<typeof o>);
+    if (o?.mcp) return mcpCallback(c, { ...o, mcp: o.mcp });
+    if (o?.claim) return claimCallback(c, { ...o, claim: o.claim });
     const fail = (e: SignInError) => c.redirect(signInErrorUrl(e, o?.back));
     const check = callbackCheck(c.req.query(), o);
     if (check === "restart") return c.redirect("/auth/login");

@@ -50,7 +50,7 @@ describe("MCP OAuth", () => {
   it("serves authorization server metadata with the mcp scope", async () => {
     const as = await (await call("/.well-known/oauth-authorization-server")).json<any>();
     expect(as).toMatchObject({ issuer: ORIGIN, token_endpoint: `${ORIGIN}/oauth/token`, registration_endpoint: `${ORIGIN}/oauth/register`, code_challenge_methods_supported: ["S256"], scopes_supported: ["mcp"] });
-    expect(as.agent_auth).toEqual({ skill: `${ORIGIN}/auth.md`, register_uri: `${ORIGIN}/oauth/register`, identity_types_supported: ["github"], github: { credential_types_supported: ["access_token", "refresh_token"] } });
+    expect(as.agent_auth).toMatchObject({ skill: `${ORIGIN}/auth.md`, register_uri: `${ORIGIN}/agent/identity`, identity_types_supported: ["anonymous"] });
   });
 
   it.each([[undefined], ["mcp"], ["mcp offline_access"]])("grants mcp for scope %s with the same access", async (scope) => {

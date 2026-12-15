@@ -31,6 +31,13 @@ export const session = createMiddleware<HonoEnv>(async (c, next) => {
   await next();
 });
 
+/** Sign-in and agent registration routes: per-IP limit (RL_AUTH). */
+export const authLimit = createMiddleware<HonoEnv>(async (c, next) => {
+  const ok = await c.env.RL_AUTH?.limit({ key: c.req.header("cf-connecting-ip") ?? "local" });
+  if (ok && !ok.success) return c.text("Too many requests", 429, { "Retry-After": "60" });
+  await next();
+});
+
 export const writeLimit = createMiddleware<HonoEnv>(async (c, next) => {
   const rl = await c.env.RL_WRITE?.limit({ key: String(c.get("session").uid) });
   if (rl && !rl.success) return c.json({ error: "rate limited" }, 429, { "Retry-After": "60" });
