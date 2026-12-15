@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       url:
-        description: Deployed instance
+        description: Deployed instance (uprt.dev answers runners with a Cloudflare challenge)
         type: string
-        default: https://gha-tomator.uprt.dev
+        default: https://gha-tomator.uprt.workers.dev
 
 permissions:
   contents: read
@@ -17,4 +17,4 @@ jobs:
   smoke:
     uses: blackbone/githubkins/.github/workflows/smoke.yml@ci
     with:
-      url: ${{ inputs.url || 'https://gha-tomator.uprt.dev' }}
+      url: ${{ inputs.url || 'https://gha-tomator.uprt.workers.dev' }}

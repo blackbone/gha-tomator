@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       url:
-        description: Deployed instance to run Playwright against (preview or prod)
+        description: Deployed instance to run Playwright against (uprt.dev answers runners with a Cloudflare challenge)
         type: string
         required: true
-        default: https://gha-tomator.uprt.dev
+        default: https://gha-tomator.uprt.workers.dev
 
 permissions:
   contents: read
