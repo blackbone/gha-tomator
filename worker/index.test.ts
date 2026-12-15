@@ -13,6 +13,20 @@ const get = async (path: string) => {
   return app.request(path, { headers: { cookie: `s=${s}` } }, env);
 };
 
+it.each([
+  ["gha-tomator.uprt.dev", "gha-tomator.uprt.dev"],
+  ["www.preview.example:8443", "preview.example"],
+])("serves public website-only Poppy discovery for %s", async (host, domain) => {
+  const res = await app.request(`https://${host}/.well-known/poppy.json`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toContain("application/json");
+  expect(await res.json()).toEqual({
+    protocol_version: "0.1",
+    organization: { name: "gha-tomator", domain },
+    web: {},
+  });
+});
+
 describe("unknown paths", () => {
   beforeEach(() => vi.clearAllMocks());
 

@@ -99,6 +99,10 @@ export const resourceMetadataUrl = (c: Context) => `${origin(c)}/.well-known/oau
 export const wellKnown = new Hono<HonoEnv>()
   .use(cors())
   .get("/http-message-signatures-directory", signatureDirectory)
+  .get("/poppy.json", (c) => {
+    const domain = new URL(c.req.url).hostname.replace(/^www\./, "");
+    return c.json({ protocol_version: "0.1", organization: { name: "gha-tomator", domain }, web: {} });
+  })
   .on("GET", ["/oauth-protected-resource", "/oauth-protected-resource/*"], (c) =>
     c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [origin(c)], scopes_supported: [], bearer_methods_supported: ["header"], resource_name: "gha-tomator" }),
   )
