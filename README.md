@@ -70,11 +70,13 @@ Preview uses a separate Worker with a fixed URL because a GitHub App only accept
 Per Worker, under Settings → Variables and Secrets:
 
 - Secrets: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_KEY` (`openssl rand -base64 32`, a different key per Worker).
+- For [Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/), generate a separate Ed25519 key per Worker. Run `openssl genpkey -algorithm Ed25519 -outform DER | openssl base64 -A | pnpm exec wrangler secret put WEB_BOT_AUTH_KEY --name gha-tomator` once for production. Changing this secret rotates the public key.
 - Plain var `GITHUB_APP_SLUG` lives in `wrangler.jsonc` (`vars` and `env.preview.vars`). Replace the placeholder slugs with your Apps' slugs; values set only in the dashboard are overwritten on the next deploy.
 
 ## Secrets
 
 - The repository stores no tokens. `.dev.vars` is gitignored.
 - A user's GitHub access token lives only in their own encrypted `HttpOnly` cookie, for at most 8 hours. It is never sent to the browser's JS, stored or logged. No refresh token is kept for the browser. Agents connect over MCP at `/mcp` (OAuth with dynamic client registration); their token and GitHub refresh token live only inside the encrypted tokens the agent holds, so the agent refreshes without signing in again.
-- The server has two secrets: the App client secret (GitHub requires it to exchange the sign-in code for a token) and `SESSION_KEY`, which encrypts the cookie. Both are Cloudflare secrets, or in `.dev.vars` locally.
+- The App client secret exchanges the sign-in code for a token. `SESSION_KEY` encrypts the cookie. Store secrets in Cloudflare or in `.dev.vars` locally.
+- `WEB_BOT_AUTH_KEY` (base64 PKCS#8) signs the public JWKS at `/.well-known/http-message-signatures-directory` and outgoing GitHub Marketplace searches on HTTPS deployments. Without it the directory returns 503 and searches run unsigned. GitHub API calls, OAuth exchanges and downloads never use this key.
 - No personal access token, installation token or App private key is used anywhere.

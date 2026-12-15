@@ -4,6 +4,7 @@ import type { HonoEnv, Session } from "./env";
 import { exchangeCode, fetchUser, rand, redirectUri, refreshGh, s256, type GhTokens } from "./auth";
 import { ACCESS_AAD } from "./guard";
 import { seal, setSealed, unseal } from "./session";
+import { signatureDirectory } from "./web-bot-auth";
 
 /**
  * OAuth 2.1 authorization server for MCP clients (tech plan §5.4), wrapping GitHub App sign-in. Stateless: client ids,
@@ -96,6 +97,7 @@ export const resourceMetadataUrl = (c: Context) => `${origin(c)}/.well-known/oau
 
 export const wellKnown = new Hono<HonoEnv>()
   .use(cors())
+  .get("/http-message-signatures-directory", signatureDirectory)
   .on("GET", ["/oauth-protected-resource", "/oauth-protected-resource/*"], (c) =>
     c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [origin(c)], scopes_supported: [], bearer_methods_supported: ["header"], resource_name: "gha-tomator" }),
   )

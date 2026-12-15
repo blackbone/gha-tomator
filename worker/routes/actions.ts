@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { parse } from "yaml";
 import type { HonoEnv } from "../env";
 import { gh, ghFetch, ghError } from "../gh";
+import { botHeaders } from "../web-bot-auth";
 import type { ActionHit, ActionInfo } from "../../src/api/types";
 
 
@@ -55,7 +56,8 @@ export const actions = new Hono<HonoEnv>()
   .get("/actions/search", async (c) => {
     const q = (c.req.query("q") ?? "").trim().slice(0, 100);
     if (q.length < 2) return c.json({ results: [] });
-    const r = await fetch(`https://github.com/marketplace?type=actions&query=${encodeURIComponent(q)}`, { headers: { Accept: "application/json", "User-Agent": "gha-tomator" } });
+    const url = new URL(`https://github.com/marketplace?type=actions&query=${encodeURIComponent(q)}`);
+    const r = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "gha-tomator", ...await botHeaders(c, url) }, redirect: "manual" });
     const j: any = r.ok && r.headers.get("content-type")?.includes("json") ? await r.json().catch(() => null) : null;
     if (!Array.isArray(j?.results)) return c.json({ error: "marketplace", message: `Marketplace search failed (${r.status})` }, 502);
     return c.json({ results: j.results.map(toHit).filter(Boolean) });
