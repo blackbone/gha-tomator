@@ -148,8 +148,8 @@ Run cache (keys in `src/api/types.ts`, `runKeys`):
 ### 5.4 MCP (agents)
 
 Endpoints (CORS `*` on metadata, register and token):
-- `GET /.well-known/oauth-protected-resource[/mcp]` → `{resource: <origin>/mcp, authorization_servers: [<origin>]}`.
-- `GET /.well-known/oauth-authorization-server` → RFC 8414 metadata: `code` only, `S256` only, `token_endpoint_auth_methods_supported: ["none"]`.
+- `GET /.well-known/oauth-protected-resource` returns `resource: <origin>` without a trailing slash. `GET /.well-known/oauth-protected-resource/mcp` returns `resource: <origin>/mcp`. Both return HTTP 200 and `application/json` without authentication, with `authorization_servers: [<origin>]`, `scopes_supported: ["mcp"]` and `bearer_methods_supported: ["header"]`. Use the request origin for all URLs.
+- `GET /.well-known/oauth-authorization-server` → RFC 8414 metadata: `code` only, `S256` only, `token_endpoint_auth_methods_supported: ["none"]` and `scopes_supported: ["mcp"]`. The grant defaults to `mcp` when omitted. Token responses report the granted scope on issue and refresh.
 - `POST /oauth/register` (RFC 7591) → `client_id` = seal(`{n: client_name, ru: redirect_uris}`, aad `mcid`). Nothing stored. Redirect URIs: `https:` or `http://localhost|127.0.0.1` or a custom scheme (native apps); never `javascript:`/`data:`.
 - `GET /oauth/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256` → check `client_id` and that `redirect_uri` is registered in it → consent page (dark, client name + redirect host). `POST /oauth/authorize` (same Origin, sealed request in a hidden field) → `__Host-oauth` cookie with `mcp: {ru, st, cc, cid}` → GitHub authorize (own PKCE). Same callback as the browser: `/auth/callback`, so the App needs no new callback URL.
 - `/auth/callback` with `mcp` in the cookie: exchange the GitHub code (keeps `refresh_token`), then redirect to the client's `redirect_uri?code&state`. `code` = seal(`{tok, exp, rt, rexp, uid, login, cc, cid, ru}`, aad `mcode`, 60 s TTL).
@@ -157,7 +157,7 @@ Endpoints (CORS `*` on metadata, register and token):
   - `authorization_code`: unseal `code`, check TTL, `client_id`, `redirect_uri`, `S256(code_verifier) = cc` → `{access_token, refresh_token, expires_in, token_type: "Bearer"}`.
   - `refresh_token`: unseal, check `client_id`, call GitHub `grant_type=refresh_token` → new pair. GitHub refused → `invalid_grant` (agent signs in again).
   - access token = seal(`Session`, aad `mat`), refresh token = seal(`{rt, rexp, uid, login, cid}`, aad `mrt`).
-- `/api/*` accepts `Authorization: Bearer <access token>` as an alternative to the cookie. CSRF checks are skipped for bearer requests (a browser never attaches it on its own). 401 on `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…"`.
+- `/api/*` accepts `Authorization: Bearer <access token>` as an alternative to the cookie. CSRF checks are skipped for bearer requests (a browser never attaches it on its own). 401 on `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`. Discovery links describing `/mcp` point to that same document.
 - `POST /mcp`: JSON-RPC (`initialize`, `ping`, `tools/list`, `tools/call`; notifications → 202). Each tool is a call into the `/api` Hono app in-process with the same bearer, so validation, rate limits and error mapping are shared with the UI. GitHub errors come back as tool results with `isError: true`.
 
 ### 5.5 Search for Agents
@@ -165,6 +165,14 @@ Endpoints (CORS `*` on metadata, register and token):
 Handle `GET /.well-known/search` before the asset fallback. Search the public page text bundled with the Worker, without reading sessions or calling GitHub. Rank passages by matching terms in titles and text. Return `text/markdown; charset=utf-8` with an `Accept-Query` header on success, including empty results. Start the Markdown content after front matter with `# Search results for: "<query>"`. Render the query as escaped single-line text. Use absolute source links. Invalid queries get a Markdown error, never the SPA fallback.
 
 Use the same four values in HTML `<head>` meta tags named `agent:instructions`, `agent:endpoint`, `agent:method`, `agent:documentation` and under `agent:` in Markdown front matter, including the Markdown homepage and results. Explain how to search by keyword or question and read the Markdown results. Use `https://<host>/.well-known/search?q={query}` with the literal placeholder, `GET` and [Cloudflare’s Search for Agents documentation](https://developers.cloudflare.com/ai-search/how-to/search-for-agents/). Preserve normal HTML navigation and vary negotiated page responses by `Accept`.
+
+### 5.6 WebMCP in the browser
+
+Register `get_panel_help` at app startup outside the sign-in gate. Scope `search_repositories` and `open_actions` to the repo picker and `list_workflows`, `list_runs` and `open_run` to Actions. Reuse the picker filter, current query results and router. Validate arguments and limit navigation to listed targets. Distinguish loading and errors from empty lists.
+
+Use the first available registration method. Prefer `document.modelContext.registerTool`, then [`window.toolManager.registerTool`](https://webmachinelearning.github.io/webmcp/), then older Chrome's `navigator.modelContext.registerTool`. Each tool has a unique name, description, JSON Schema `inputSchema` and async `execute`. For ToolManager, nest the description and schemas, including `outputSchema`, under `naturalLanguageProperties`. Pass an AbortController's signal in the registration options and abort on cleanup. Handle registration failures independently. Missing support or a rejected promise must leave the panel usable.
+
+Use [declarative WebMCP](https://github.com/webmachinelearning/webmcp/blob/main/declarative-api-explainer.md) on the four panel forms. Set unique `toolname` and `tooldescription` attributes and give every input and select a stable `name` and `toolparamdescription`. Group radios by name with distinct values. Keep workflow inputs separate from the branch parameter. Preserve React state, validation and submit handlers. Omit `toolautosubmit`.
 
 ## 6. GitHub App permission matrix
 
@@ -273,6 +281,7 @@ Why not the Contents API `PUT`: it only checks the file's blob SHA, not the bran
 | E6 | No-op: open and save without edits is impossible; patch output = source byte-for-byte (unit). |
 | E7 | Connecting two jobs: diff only in `needs` on a fixture with comments, anchors, expressions, unknown fields, `strategy.matrix`, `concurrency` (unit). |
 | E8 | A cycle is rejected on the canvas and on the server. |
+| E9 | In Playwright, install a registration stub before page load. Check discovery, execution, form metadata, cleanup on navigation and expiry, and no duplicates on remount. Check the fallback APIs, rejection and unsupported browsers. |
 
 YAML unit fixtures: anchors/aliases/merge keys, flow style `needs: [a, b]`, block style, `needs: a`, CRLF, no trailing `\n`, comments inside `needs`.
 

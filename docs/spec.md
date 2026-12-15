@@ -208,6 +208,7 @@ The UI hides or disables buttons based on the repo `permissions` from the API, w
 
 - Remote MCP server on the same Worker: `POST /mcp` (Streamable HTTP, JSON responses, stateless). No separate backend, no storage.
 - Auth: MCP authorization (OAuth 2.1 + PKCE + dynamic client registration). The Worker is the authorization server for MCP clients and wraps GitHub App sign-in. The agent ends up with the same GitHub App user token and the same permissions as in the browser.
+- Agents can discover the OAuth issuer and scope before sign-in using [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728.html). Site discovery identifies the origin. MCP discovery identifies `<origin>/mcp`. Both use the same Worker issuer and GitHub permissions.
 - The user sees a consent page "Allow <client> (<redirect host>) to act on GitHub as you" before GitHub sign-in.
 - Our access token = encrypted `{GitHub token, exp}` (8 h), our refresh token = encrypted `{GitHub refresh token}`. Refresh goes through the Worker to GitHub; both GitHub tokens rotate.
 - Limits of the stateless design: an authorization code can't be strictly single-use (TTL 60 s + PKCE); our tokens can't be revoked one by one (revoke on GitHub or rotate `SESSION_KEY`); two concurrent refreshes with one refresh token: the second fails, the agent signs in again.
@@ -222,6 +223,14 @@ Before signing in, clients can discover the panel API and MCP server at `/.well-
 Agents can search the public site without signing in or crawling it. `GET /.well-known/search?q={query}` returns matching passages with links to their public pages, most relevant first. A search with no matches says so. A missing or blank query returns 400 with instructions for using `q`. Signing in gives the same results. Searches never include account data, repository contents, runs, logs or credentials.
 
 HTML pages advertise search in the head. Markdown pages carry the same instructions, endpoint, method and documentation in YAML front matter.
+
+### 5.7 Browser agents (WebMCP)
+
+On page load, even before sign-in finishes, a browser agent can call `get_panel_help` to learn what the panel does, how to sign in and where to find workflows and runs. This tool returns only public instructions. It never starts sign-in.
+
+After sign-in the agent can search the repository picker, open a listed repository's Actions page, list its active workflows and filtered runs, and open a listed run. These tools follow the current screen and browser session. Leaving the screen or losing access removes its tools. No credentials or data from a previous session appear in results.
+
+An agent can fill the commit SHA filter, Run workflow, New workflow and Add job forms when they are open. The user submits the form with the usual validation and permissions. Workflow and job edits stay local until the user publishes. OAuth consent and publishing remain manual.
 
 ## 6. Sections and UI flows
 
@@ -411,6 +420,8 @@ If a value is defined via alias/anchor/merge key, or in a flow style that can't 
 | A15 | The server refuses a write to any branch other than `ci`, the default branch and `release`, and `ci-graph.json` outside `ci`. |
 | A16 | Signed out, fetch the catalog and follow all three links for each API. Each GET returns 200 with the advertised content. `GET /api/me` and `POST /mcp` still return 401 without credentials. |
 | A17 | Search for `manual builds` and get a 200 Markdown response with a matching homepage excerpt and link. An unrelated query returns no matches. Verify the search marker and matching discovery fields in HTML and Markdown without executing JavaScript. |
+| A18 | Fetch both public resource documents without credentials. Verify the resource matches each discovery URL, the issuer matches the authorization server metadata and both advertise `mcp`. Follow the `POST /mcp` 401 challenge to the MCP document. |
+| A19 | Load the signed-out page in a WebMCP browser and call the public tool without clicking. Sign in, search for a repo and open a run. Verify form parameters follow the visible fields and filling a form alone never starts a run. After session expiry only public help remains. |
 
 Pre-implementation checks (on a test repo):
 
@@ -465,3 +476,7 @@ Tomator illustrations use the existing GitHub App artwork. Only the open run car
 Both APIs run on the same Worker and share a health check. It reports whether the Worker can respond, without contacting GitHub.
 
 Site search covers the public text of the sign-in page and public documentation as it is published. OAuth transactions and signed-in views are excluded.
+
+The `mcp` scope names the existing agent grant for MCP and its backing API. Clients that omit the scope retain the same access. GitHub App permissions and user consent still limit that access.
+
+Browser agents use the current tab's permissions. Remote MCP (§5.4) and public search (§5.6) keep their existing behavior.
