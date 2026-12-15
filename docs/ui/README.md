@@ -4,6 +4,8 @@ Mockup of the main screens. Live version: https://claude.ai/artifact/5xuo5bALhbw
 
 Files are Design Component pages (`.dc.html`): plain HTML with inline styles, rendered in the canvas editor. Use them as the reference for layout, density, colors and copy, not as code to ship. `{{name}}` holes are placeholders filled from the script at the bottom of each file.
 
+The Tomator branding, loading and empty states in [§6 of the spec](../spec.md#6-sections-and-ui-flows) supplement these mockups. Keep the existing spacing and status colors in the working views.
+
 | File | Screen | Route |
 |---|---|---|
 | Map.dc.html | Screen map with transitions | — |

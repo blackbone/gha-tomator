@@ -215,7 +215,9 @@ The UI hides or disables buttons based on the repo `permissions` from the API, w
 
 ## 6. Sections and UI flows
 
-General: dark theme by default, light theme toggle. Dense tables, monospace SHAs, color only for statuses. Run list, run card and dispatch work on a phone. The editor is optimized for desktop.
+General: dark theme by default, light theme toggle. Dense tables, monospace SHAs, color for statuses and the Tomator mascot. Run list, run card and dispatch work on a phone. The editor is optimized for desktop.
+
+Tomator is the red tomato robot from the gha-tomator GitHub App, with a green stem and a dark visor showing play and check symbols. Use the same mark in both themes. The signed-in header's home link pairs a 28 px mark with “gha-tomator”. On narrow screens the mark alone keeps that accessible name. Keep the GitHub symbol on GitHub actions such as signing in and opening the source. Keep mascots out of populated tables, graph nodes, logs and status labels. Decorative illustrations have no spoken label and never replace instructions. Use static artwork for reduced motion.
 
 ### Routes and transitions
 
@@ -235,9 +237,12 @@ Header on repo screens: logo → Landing, repo switcher → Repositories, tabs A
 
 ### 6.0 Sign-in and repo picker
 
-1. Not signed in → "Sign in with GitHub" button.
-2. Signed in, no installations → "App not installed" screen with an install link and a "Check again" button.
+While checking the initial session, center a blinking Tomator with an accessible "Loading…" status. Background refreshes leave the current screen in place.
+
+1. Not signed in → "Sign in with GitHub" button. Center the 88 px mark over the top edge of the sign-in card, above the title. Keep the same placement on expiry and sign-in errors.
+2. Signed in, no installations → "App not installed" screen with Tomator holding a wrench beside the installation guidance, an install link and a "Check again" button.
 3. Installations exist → repos grouped by installation account: the user's personal account first, then organizations alphabetically. Each group shows its first repos with "Show all" (paginated per installation). Search filters across all groups. Links like `/:owner/:repo/...`. Your access level comes with the list. The "last run" column is loaded lazily only for rows on screen (one `runs?per_page=1` request per repo), cached in memory, not polled.
+4. When a nonblank search has no matches across all groups, show one Tomator with a magnifying glass, "No repositories found" and "Clear search". Clearing restores the grouped list and focuses the search field. Wait for every installation and page to finish successfully. Keep errors and partial SSO access notices visible and suppress the no-match message for incomplete results.
 
 ### 6.1 Actions
 
@@ -249,10 +254,13 @@ One screen, no split between "checks" and "builds": GitHub itself makes no such 
 4. "Run" → POST dispatch → the response has `workflow_run_id` → navigate to `/:owner/:repo/runs/:id`.
 5. Unknown POST outcome (timeout, network drop): no auto-retry. Message "Unknown whether the run was created" with a link to the workflow's run list. Retry only via an explicit button.
 6. Auto-refresh (tech plan §7), last refresh time, stale data marker.
+7. For a successfully loaded empty run list, show a sleeping Tomator and "No runs yet." With active filters show "No runs match." instead and keep one "Clear filters" action. Clearing filters preserves the selected workflow. Loading and errors never show the empty illustration.
 
 ### 6.2 Run card
 
 Status, run name, product branch/SHA, CI SHA, build result from `result.json` (§3.1, after completion), jobs with statuses and steps (each job is also a check run on the commit, named `<caller job> / <called job>` for reusable workflows), artifacts (name, size, expiry, link), GitHub log links. While the run is active, refresh every 5–10 s.
+
+The tab favicon normally shows Tomator. On a run card it reflects the current run: clock for queued or waiting, spinner for running, green check for success, red cross for failure (including timeouts), default mark for other conclusions. Distinguish states by shape at 16 px. Keep a static running symbol when motion is reduced or animation is unavailable. Follow the open run even in a background tab (technical plan §7). Reset to the default on navigation away, while a different run loads, on sign-out or when the run becomes unavailable.
 
 External check apps (codeql etc.) and legacy commit statuses are not shown: they aren't Actions runs.
 
@@ -269,6 +277,8 @@ External check apps (codeql etc.) and legacy commit statuses are not shown: they
 9. No changes (empty diff) → the write button is disabled.
 
 ### 6.4 Editor panels and actions
+
+When neither a file nor a job is selected, the properties panel shows Tomator in a hard hat above the existing instructions for jobs, files and dependencies. Selecting either replaces this hint with its properties.
 
 Left column (file list):
 - Sections: `ci · .github/workflows`, then one per entry branch (`<default> · entry points`, `release · entry points`). Each section has a "+" button (new workflow file in that branch). A changed file has a dot, a new one "new", a deleted one is struck through with "restore".
@@ -435,3 +445,7 @@ Agreed:
 Open:
 1. Which fields go into `result.json` (version, deploy URL, anything else) and how `result.sh` gets the version.
 2. `pull_request` in entry `checks.yml`, or `push` only (needed if required checks must run on PRs).
+
+## Assumptions
+
+Tomator illustrations use the existing GitHub App artwork. Only the open run card continues refreshing in the background. Browser throttling can delay the favicon update.

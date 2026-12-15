@@ -171,13 +171,13 @@ TanStack Query, no WebSocket, no server state.
 
 | Data | Interval | Condition |
 |---|---|---|
-| Open run in `queued`/`in_progress` (+ jobs) | 5–10 s, jitter | stop after `completed` |
+| Open active run (+ jobs) | 5–10 s visible, about 30 s hidden, with jitter | stop after `completed`, a permanent error or leaving the card |
 | Run list | 20–30 s | screen visible |
 | Build result (`result.json`) | once, after the run is `completed` | |
 | Repo list "last run" | once per visible row | no polling |
 | Completed run | none | |
 
-- `refetchIntervalInBackground: false`, `refetchOnWindowFocus: true`, `refetchOnReconnect: true`.
+- Keep `refetchIntervalInBackground: false` by default, `refetchOnWindowFocus: true`, `refetchOnReconnect: true`. Only the open active run detail query opts into background refresh for the favicon (§6.2 of the spec). Reuse its status and conclusion, with the same offline and rate-limit pauses. No second poller.
 - Only the open screen's data is fetched.
 - ETag on every GET in §4.
 - 429/403 secondary: the Worker returns `Retry-After` (from GitHub or from `x-ratelimit-reset`). The client pauses polling for that long. Without the header: exponential backoff from 60 s, capped at 15 min.
