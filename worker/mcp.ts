@@ -11,6 +11,18 @@ import { resourceMetadataUrl } from "./oauth";
 export type ApiCall = (path: string, init?: { method?: string; body?: unknown }) => Promise<Response>;
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const SERVER = { serverInfo: { name: "gha-tomator", version: "1.0.0" }, capabilities: { tools: {} } };
+
+export function serverCard(c: Context<HonoEnv>) {
+  return c.json({
+    version: "1.0",
+    protocolVersion: VERSIONS[0],
+    ...SERVER,
+    transport: { type: "streamable-http", endpoint: new URL("/mcp", c.req.url).href },
+    authentication: { required: true, schemes: ["bearer", "oauth2"] },
+  });
+}
+
 const str = { type: "string" } as const;
 const int = { type: "integer" } as const;
 const repo = { owner: { ...str, description: "Repository owner" }, repo: { ...str, description: "Repository name" } };
@@ -138,7 +150,7 @@ async function handle(m: Rpc, api: ApiCall) {
   switch (m.method) {
     case "initialize": {
       const v = m.params?.protocolVersion;
-      return ok(m.id, { protocolVersion: VERSIONS.includes(v) ? v : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: "gha-tomator", version: "1.0.0" }, instructions: "GitHub Actions for repositories where the gha-tomator App is installed. Acts with the signed-in user's GitHub permissions." });
+      return ok(m.id, { protocolVersion: VERSIONS.includes(v) ? v : VERSIONS[0], ...SERVER, instructions: "GitHub Actions for repositories where the gha-tomator App is installed. Acts with the signed-in user's GitHub permissions." });
     }
     case "ping":
       return ok(m.id, {});

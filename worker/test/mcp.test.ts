@@ -124,6 +124,17 @@ describe("MCP OAuth", () => {
 });
 
 describe("/mcp", () => {
+  it("publishes the MCP server card without authentication", async () => {
+    const res = await call("/.well-known/mcp/server-card.json");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/^application\/json\b/);
+    expect(await res.json()).toMatchObject({
+      serverInfo: { name: "gha-tomator", version: "1.0.0" },
+      transport: { type: "streamable-http", endpoint: `${ORIGIN}/mcp` },
+      capabilities: { tools: {} },
+    });
+  });
+
   it("asks for auth with resource metadata", async () => {
     const r = await rpc(null, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
     expect(r.status).toBe(401);

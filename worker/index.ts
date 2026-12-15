@@ -8,7 +8,7 @@ import { write } from "./routes/write";
 import { ci } from "./routes/ci";
 import { actions } from "./routes/actions";
 import { oauth, wellKnown } from "./oauth";
-import { mcp } from "./mcp";
+import { mcp, serverCard } from "./mcp";
 import { cors } from "hono/cors";
 
 const api = new Hono<HonoEnv>()
@@ -38,6 +38,7 @@ const app: Hono<HonoEnv> = new Hono<HonoEnv>()
   .route("/auth", auth)
   .route("/api", api)
   .route("/.well-known", wellKnown)
+  .get("/.well-known/mcp/server-card.json", serverCard)
   .route("/oauth", oauth)
   .use("/mcp", cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type", "Mcp-Protocol-Version", "Mcp-Session-Id"], exposeHeaders: ["WWW-Authenticate", "Mcp-Session-Id"] }))
   // Tools call /api in-process with the caller's bearer token.
