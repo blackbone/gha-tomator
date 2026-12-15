@@ -4,7 +4,7 @@ import { api, ApiError } from "@/api/client";
 import type { Me } from "@/api/types";
 import { buttonClass } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { loginHref, signInErrorText } from "./errors";
+import { loginHref, signInErrorText, SIGN_IN_DESCRIPTION, SIGN_IN_NOTICE } from "@shared/signIn";
 
 export function useMe() {
   return useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/api/me"), retry: (n, e) => !(e instanceof ApiError && e.status === 401) && n < 2, staleTime: 10 * 60_000 });
@@ -32,14 +32,14 @@ export function SignIn({ expired }: { expired?: boolean }) {
           <>
             <div className="text-xl font-semibold">gha-tomator</div>
             <p className="text-fg-muted text-[13px]">
-              {expired ? "Your session has expired. Sign in again to continue; unsaved editor changes are kept in this tab." : "Checks, manual builds and the CI graph for your GitHub repositories."}
+              {expired ? "Your session has expired. Sign in again to continue; unsaved editor changes are kept in this tab." : SIGN_IN_DESCRIPTION}
             </p>
           </>
         )}
         <a href={loginHref(location)} className={cn(buttonClass({ variant: "primary" }), "h-10 hover:no-underline")}>
           <GithubIcon className="w-4 h-4" /> {error ? "Try again" : "Sign in with GitHub"}
         </a>
-        {error ? <a href="/" className="text-[13px]">Back to start</a> : <p className="text-xs text-fg-subtle">Uses a GitHub App user token. It stays on the server, in an encrypted cookie, for at most 8 h.</p>}
+        {error ? <a href="/" className="text-[13px]">Back to start</a> : <p className="text-xs text-fg-subtle">{SIGN_IN_NOTICE}</p>}
       </div>
     </div>
   );

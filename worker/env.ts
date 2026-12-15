@@ -10,4 +10,4 @@ export interface Env {
   RL_WRITE?: RateLimit;
 }
 export interface Session { tok: string; exp: number; uid: number; login: string }
-export type HonoEnv = { Bindings: Env; Variables: { session: Session } };
+export type HonoEnv = { Bindings: Env; Variables: { session: Session; staticAsset?: boolean } };

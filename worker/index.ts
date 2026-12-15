@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { HonoEnv } from "./env";
 import { auth } from "./auth";
+import { serveAsset } from "./markdown";
 import { csrf, repoParams, session } from "./guard";
 import { onGhError } from "./gh";
 import { read, repo } from "./routes/read";
@@ -31,6 +32,8 @@ const api = new Hono<HonoEnv>()
 const app: Hono<HonoEnv> = new Hono<HonoEnv>()
   .use(async (c, next) => {
     await next();
+    // Keep the static asset policy: Vite injects a refresh script and the SPA embeds fonts.
+    if (c.var.staticAsset) return;
     // Pages that set their own (OAuth consent) keep it.
     if (!c.res.headers.has("Content-Security-Policy")) c.header("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com data:; style-src 'self' 'unsafe-inline'; connect-src 'self'");
     c.header("X-Content-Type-Options", "nosniff");
@@ -54,7 +57,10 @@ const app: Hono<HonoEnv> = new Hono<HonoEnv>()
     ),
   )
   .all("/mcp", (c) => c.body(null, 405, { Allow: "POST" }))
-  .all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
+  .all("*", (c) => {
+    c.set("staticAsset", true);
+    return serveAsset(c.req.raw, c.env.ASSETS);
+  });
 
 app.onError(onGhError);
 export default app;

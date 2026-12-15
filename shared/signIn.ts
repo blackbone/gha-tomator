@@ -1,4 +1,7 @@
-import { safeBack, type SignInError } from "../../../shared/auth";
+import { safeBack, type SignInError } from "./auth";
+
+export const SIGN_IN_DESCRIPTION = "Checks, manual builds and the CI graph for your GitHub repositories.";
+export const SIGN_IN_NOTICE = "Uses a GitHub App user token. It stays on the server, in an encrypted cookie, for at most 8 h.";
 
 const MESSAGES: Record<SignInError, string> = {
   denied: "You cancelled on GitHub. Nothing was saved.",

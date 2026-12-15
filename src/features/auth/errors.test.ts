@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SIGN_IN_ERRORS } from "../../../shared/auth";
-import { loginHref, signInErrorText } from "./errors";
+import { loginHref, signInErrorText } from "@shared/signIn";
 
 describe("signInErrorText", () => {
   it("is null without an error", () => expect(signInErrorText(null)).toBeNull());
