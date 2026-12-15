@@ -14,14 +14,14 @@ const FIELDS = {
 /** Static assets as the ASSETS binding serves them; search itself must never reach them or GitHub. */
 const sealed = () => {
   const assets = {
-    fetch: vi.fn(async (r: Request) =>
-      new URL(r.url).pathname === "/auth.md"
-        ? new Response(authMd, { headers: { "Content-Type": "text/markdown; charset=utf-8" } })
-        : new Response(INDEX, { headers: { "Content-Type": "text/html; charset=utf-8", ETag: '"spa"' } }),
-    ),
+    fetch: vi.fn(async (r: Request) => {
+      if (new URL(r.url).pathname === "/auth.md") return new Response(authMd, { headers: { "Content-Type": "text/markdown; charset=utf-8" } });
+      const headers = { "Content-Type": "text/html; charset=utf-8", ETag: '"spa"' };
+      return r.headers.get("If-None-Match") === '"spa"' ? new Response(null, { status: 304, headers }) : new Response(r.method === "HEAD" ? null : INDEX, { headers });
+    }),
   } as unknown as Fetcher;
   const calls = mockGitHub({});
-  return { get: (path: string, headers: Record<string, string> = {}) => call(path, { headers }, { ASSETS: assets }), assets, calls };
+  return { get: (path: string, headers: Record<string, string> = {}, method = "GET") => call(path, { method, headers }, { ASSETS: assets }), assets, calls };
 };
 const search = (q: string) => `/.well-known/search?q=${encodeURIComponent(q)}`;
 const frontMatter = (md: string) => parse(md.split("---\n")[1]!);
@@ -44,6 +44,11 @@ describe("Search for Agents (spec A17)", () => {
     expect(none).not.toMatch(/^1\. /m);
     expect(assets.fetch).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
+  });
+
+  it("excerpts a title-only match from the section's opening", async () => {
+    const md = await (await sealed().get(search("discover"))).text();
+    expect(md).toContain(`[Discover the service](${ORIGIN}/auth.md)\n\n   Fetch protected resource metadata`);
   });
 
   it("answers q=about with 200 and Accept-Query", async () => {
@@ -103,6 +108,21 @@ describe("search advertisement", () => {
     expect(md).toMatch(/^---\nagent:\n/);
     expect(frontMatter(md).agent).toEqual(fields);
     expect(md).toContain("\n# gha-tomator\n");
+  });
+
+  it("passes an HTML 304 through with an empty body and Vary: Accept", async () => {
+    const res = await sealed().get("/", { "If-None-Match": '"spa"' });
+    expect(res.status).toBe(304);
+    expect(await res.text()).toBe("");
+    expect(res.headers.get("vary")).toMatch(/accept/i);
+  });
+
+  it("answers HEAD for Markdown with no body and no validator", async () => {
+    const res = await sealed().get("/", { Accept: "text/markdown", "If-None-Match": '"spa"' }, "HEAD");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    expect(res.headers.get("etag")).toBeNull();
+    expect(await res.text()).toBe("");
   });
 
   it("advertises search in Worker HTML and merges it into published Markdown front matter", async () => {

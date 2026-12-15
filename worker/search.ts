@@ -75,7 +75,9 @@ function search(origin: string, query: string) {
 /** About 240 characters of text around the first matching term. */
 function excerpt(text: string, terms: string[]) {
   const lower = text.toLowerCase();
-  const at = Math.min(...terms.map((t) => lower.indexOf(t)).filter((i) => i >= 0), text.length);
+  const hits = terms.map((t) => lower.indexOf(t)).filter((i) => i >= 0);
+  // A title-only match shows the section's opening.
+  const at = hits.length ? Math.min(...hits) : 0;
   const start = at > 80 ? text.lastIndexOf(" ", at - 60) + 1 : 0;
   const cut = text.slice(start, start + 240);
   return `${start ? "…" : ""}${cut}${start + 240 < text.length ? "…" : ""}`;
