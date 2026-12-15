@@ -1,0 +1,42 @@
+name: Smoke
+
+# Black-box checks of a deployed instance: no checkout, no secrets.
+on:
+  workflow_call:
+    inputs:
+      url:
+        type: string
+        default: https://gha-tomator.uprt.dev
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      URL: ${{ inputs.url }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Deployed version is the caller's commit
+        run: |
+          v=$(curl -fsS "$URL/version.txt")
+          [ "$v" = "$GITHUB_SHA" ] && exit 0
+          at=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.committer.date)
+          age=$(( $(date +%s) - $(date -d "$at" +%s) ))
+          msg="serving ${v:0:12}, $GITHUB_REF_NAME is ${GITHUB_SHA:0:12} (${age}s old)"
+          # Workers Builds needs a few minutes after a push
+          if [ "$age" -lt 1200 ]; then echo "::warning::deploy catching up: $msg"; else echo "::error::deploy stuck: $msg"; exit 1; fi
+      - name: API without a session is 401
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/me")
+          [ "$code" = 401 ] || { echo "::error::/api/me -> $code"; exit 1; }
+      - name: Sign-in goes to GitHub with this host's callback
+        run: |
+          loc=$(curl -s -o /dev/null -w '%{redirect_url}' "$URL/auth/login")
+          case "$loc" in https://github.com/login/oauth/authorize\?*) ;; *) echo "::error::/auth/login -> '$loc'"; exit 1 ;; esac
+          ru=$(python3 -c 'import sys, urllib.parse as u; print(u.parse_qs(u.urlsplit(sys.argv[1]).query)["redirect_uri"][0])' "$loc")
+          [ "$ru" = "$URL/auth/callback" ] || { echo "::error::redirect_uri is $ru"; exit 1; }
+          if curl -sL "$loc" | grep -q "redirect_uri is not associated"; then echo "::error::GitHub App has no callback $ru"; exit 1; fi
+      - name: MCP OAuth metadata
+        run: curl -fsS "$URL/.well-known/oauth-authorization-server" | jq -e .issuer

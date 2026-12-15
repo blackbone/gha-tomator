@@ -1,0 +1,41 @@
+name: CI self-check
+
+# A change to ci affects every caller at once, so check it before it lands: lint the workflows and run check.yml from this commit on main's code.
+on:
+  push:
+    branches: [ci]
+  pull_request:
+    branches: [ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-self-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          # actions/checkout inits a SHA-1 repo and this one is SHA-256, so check out with git directly
+          git init -q --object-format=sha256 .
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          fetch() { git -c http.extraheader="$auth" fetch -q --depth=50 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$1"; }
+          fetch "+$GITHUB_REF:refs/ci"
+          git checkout -q --detach "$GITHUB_SHA" || { echo "::error::$GITHUB_SHA is no longer in $GITHUB_REF (ref moved); re-run from the latest commit"; exit 1; }
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          # job.workflow_sha (the reusable workflow's own commit) is newer than actionlint's context schema
+          ./actionlint -color -ignore 'property "workflow_sha" is not defined'
+
+  check:
+    uses: ./.github/workflows/check.yml
+    with:
+      ref: main

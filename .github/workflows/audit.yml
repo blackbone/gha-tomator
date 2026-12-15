@@ -1,0 +1,30 @@
+name: Audit
+
+on:
+  workflow_call:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          # actions/checkout inits a SHA-1 repo and this one is SHA-256, so check out with git directly
+          git init -q --object-format=sha256 .
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          fetch() { git -c http.extraheader="$auth" fetch -q --depth=50 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$1"; }
+          fetch "+$GITHUB_REF:refs/ci"
+          git checkout -q --detach "$GITHUB_SHA" || { echo "::error::$GITHUB_SHA is no longer in $GITHUB_REF (ref moved); re-run from the latest commit"; exit 1; }
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm i --frozen-lockfile
+      - name: No known vulnerabilities in production dependencies
+        run: pnpm audit --prod

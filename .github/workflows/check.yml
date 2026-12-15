@@ -2,25 +2,44 @@ name: Check
 
 on:
   workflow_call:
+    inputs:
+      ref:
+        description: Product branch to check out instead of the caller's commit (ci checking itself against main)
+        type: string
+        default: ""
+      base_url:
+        description: Run e2e against this deployed URL instead of a local build; skips unit tests
+        type: string
+        default: ""
 
 jobs:
-  check:
+  unit:
+    if: inputs.base_url == ''
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      # actions/checkout inits a SHA-1 repo and this one is SHA-256, so check out with git directly
       - name: Checkout
+        id: checkout
         env:
           TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
         run: |
+          # actions/checkout inits a SHA-1 repo and this one is SHA-256, so check out with git directly
           git init -q --object-format=sha256 .
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
-          git -c http.extraheader="$auth" fetch -q --depth=50 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "+$GITHUB_REF:refs/ci"
-          # check out the triggering commit, not the ref tip; a recomputed PR merge ref drops it
-          git checkout -q --detach "$GITHUB_SHA" || { echo "::error::$GITHUB_SHA is no longer in $GITHUB_REF (ref moved); re-run from the latest commit"; exit 1; }
-      - uses: pnpm/action-setup@v4
+          fetch() { git -c http.extraheader="$auth" fetch -q --depth=50 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$1"; }
+          if [ -n "$REF" ]; then
+            # ci checking itself: product code from the named branch
+            fetch "+refs/heads/$REF:refs/ci" && git checkout -q --detach refs/ci
+          else
+            fetch "+$GITHUB_REF:refs/ci"
+            # check out the triggering commit, not the ref tip; a recomputed PR merge ref drops it
+            git checkout -q --detach "$GITHUB_SHA" || { echo "::error::$GITHUB_SHA is no longer in $GITHUB_REF (ref moved); re-run from the latest commit"; exit 1; }
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -28,11 +47,46 @@ jobs:
       - run: pnpm i --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm build
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.checkout.outputs.sha }}
+    steps:
+      - name: Checkout
+        id: checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          # actions/checkout inits a SHA-1 repo and this one is SHA-256, so check out with git directly
+          git init -q --object-format=sha256 .
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          fetch() { git -c http.extraheader="$auth" fetch -q --depth=50 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$1"; }
+          if [ -n "$REF" ]; then
+            # ci checking itself: product code from the named branch
+            fetch "+refs/heads/$REF:refs/ci" && git checkout -q --detach refs/ci
+          else
+            fetch "+$GITHUB_REF:refs/ci"
+            # check out the triggering commit, not the ref tip; a recomputed PR merge ref drops it
+            git checkout -q --detach "$GITHUB_SHA" || { echo "::error::$GITHUB_SHA is no longer in $GITHUB_REF (ref moved); re-run from the latest commit"; exit 1; }
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm i --frozen-lockfile
+      - if: inputs.base_url == ''
+        run: pnpm build
       - id: playwright
         run: echo "version=$(pnpm exec playwright --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
       - id: browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -40,10 +94,13 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - if: steps.browsers.outputs.cache-hit == 'true'
         run: pnpm exec playwright install-deps chromium
-      # The required run: Playwright serves this commit's own build from the step above.
+      # Without base_url Playwright serves this commit's own build from the step above: the required result.
       - run: pnpm e2e
+        env:
+          BASE_URL: ${{ inputs.base_url }}
       # Separate run against the repo variable PREVIEW_URL, only when the preview reports the PR head (push: the commit) as its build.
       - id: preview
+        if: inputs.ref == '' && inputs.base_url == ''
         run: node scripts/preview-url.mjs
         env:
           PREVIEW_URL: ${{ vars.PREVIEW_URL }}
@@ -54,7 +111,7 @@ jobs:
         run: pnpm e2e
         env:
           BASE_URL: ${{ steps.preview.outputs.url }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: failure()
         with:
           name: playwright-report
@@ -62,3 +119,28 @@ jobs:
             playwright-report
             test-results
           retention-days: 7
+
+  # Build result for the run card (spec §3.1): artifact "result" with result.json.
+  result:
+    needs: [unit, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          SHA: ${{ needs.e2e.outputs.sha || github.sha }}
+          REF: ${{ inputs.ref || github.ref_name }}
+          CI_SHA: ${{ job.workflow_sha }}
+          BASE_URL: ${{ inputs.base_url }}
+          UNIT: ${{ needs.unit.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          jq -n --arg sha "$SHA" --arg ref "$REF" --arg ci "$CI_SHA" --arg url "$BASE_URL" --arg unit "$UNIT" --arg e2e "$E2E" \
+            '{version: $sha[0:12], sha: $sha, ref: $ref, ci: $ci, unit: $unit, e2e: $e2e} + (if $url != "" then {url: $url} else {} end)' > result.json
+          cat result.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: result
+          path: result.json
+          retention-days: 90
