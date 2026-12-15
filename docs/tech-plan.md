@@ -8,11 +8,13 @@ Complements [spec.md](spec.md). Full scope, no MVP split. Plan only: no code, no
 Browser ── same origin ──► Cloudflare Worker (single deploy)
   React SPA (static assets)       ├─ /assets, /*  → SPA (index.html fallback)
   TanStack Query (in-memory cache)├─ /auth/*      → sign-in, callback, sign-out
-                                  └─ /api/*       → Hono, typed routes → api.github.com
+                                  ├─ /api/*       → Hono, typed routes → api.github.com
+Agent (MCP client) ───────────────►├─ /mcp         → MCP JSON-RPC → /api/* in-process (Bearer)
+                                  └─ /oauth/*, /.well-known/* → OAuth for MCP clients
 ```
 
 - One domain, one Worker: Static Assets + Hono API. No SSR, no microservices.
-- No state of our own: no DB, no KV, no queues. The session lives entirely in an encrypted cookie.
+- No state of our own: no DB, no KV, no queues. The session lives entirely in an encrypted cookie (browser) or an encrypted bearer token (agents).
 - Public site ≠ public access: every GitHub request uses the cookie owner's user token.
 - All GitHub calls go through the Worker, because the token never reaches JS. The Worker is a set of explicit routes, not a proxy.
 
@@ -95,6 +97,7 @@ All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:o
 | `POST /api/r/:o/:r/dispatch` | `POST .../workflows/{id}/dispatches` | `X-GitHub-Api-Version: 2026-03-10`, returns `workflow_run_id` |
 | `POST /api/r/:o/:r/ci-branch` | REST `git/trees` (empty `.github/workflows/.gitkeep`) → `git/commits` (`parents: []`) → `git/refs` `refs/heads/ci` | orphan `ci`; an existing ref is success |
 | `POST /api/r/:o/:r/publish` | GraphQL `createCommitOnBranch` (+ REST `git/refs`, `pulls` for PR) | see §8 |
+| `GET /api/r/:o/:r/jobs/:id/log?tail=` | `.../actions/jobs/{id}/logs` (redirect) | last `tail` bytes (≤ 256 KB) of the plain-text log |
 
 ETag: the client keeps ETags per request path, with the body they belong to, in memory and sends `If-None-Match`. The Worker forwards the header to GitHub and passes the 304 back. A 304 doesn't count against the primary rate limit.
 
@@ -127,6 +130,21 @@ Run cache (keys in `src/api/types.ts`, `runKeys`):
 - No arbitrary proxy: only the routes in §4; GitHub URLs are built on the server.
 - No shared cache: `Cache-Control: private, no-store`, no Cache API.
 - CSP: `default-src 'self'`, images from `avatars.githubusercontent.com`.
+
+### 5.4 MCP (agents)
+
+Endpoints (CORS `*` on metadata, register and token):
+- `GET /.well-known/oauth-protected-resource[/mcp]` → `{resource: <origin>/mcp, authorization_servers: [<origin>]}`.
+- `GET /.well-known/oauth-authorization-server` → RFC 8414 metadata: `code` only, `S256` only, `token_endpoint_auth_methods_supported: ["none"]`.
+- `POST /oauth/register` (RFC 7591) → `client_id` = seal(`{n: client_name, ru: redirect_uris}`, aad `mcid`). Nothing stored. Redirect URIs: `https:` or `http://localhost|127.0.0.1` or a custom scheme (native apps); never `javascript:`/`data:`.
+- `GET /oauth/authorize?client_id&redirect_uri&state&code_challenge&code_challenge_method=S256` → check `client_id` and that `redirect_uri` is registered in it → consent page (dark, client name + redirect host). `POST /oauth/authorize` (same Origin, sealed request in a hidden field) → `__Host-oauth` cookie with `mcp: {ru, st, cc, cid}` → GitHub authorize (own PKCE). Same callback as the browser: `/auth/callback`, so the App needs no new callback URL.
+- `/auth/callback` with `mcp` in the cookie: exchange the GitHub code (keeps `refresh_token`), then redirect to the client's `redirect_uri?code&state`. `code` = seal(`{tok, exp, rt, rexp, uid, login, cc, cid, ru}`, aad `mcode`, 60 s TTL).
+- `POST /oauth/token`, form body:
+  - `authorization_code`: unseal `code`, check TTL, `client_id`, `redirect_uri`, `S256(code_verifier) = cc` → `{access_token, refresh_token, expires_in, token_type: "Bearer"}`.
+  - `refresh_token`: unseal, check `client_id`, call GitHub `grant_type=refresh_token` → new pair. GitHub refused → `invalid_grant` (agent signs in again).
+  - access token = seal(`Session`, aad `mat`), refresh token = seal(`{rt, rexp, uid, login, cid}`, aad `mrt`).
+- `/api/*` accepts `Authorization: Bearer <access token>` as an alternative to the cookie. CSRF checks are skipped for bearer requests (a browser never attaches it on its own). 401 on `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…"`.
+- `POST /mcp`: JSON-RPC (`initialize`, `ping`, `tools/list`, `tools/call`; notifications → 202). Each tool is a call into the `/api` Hono app in-process with the same bearer, so validation, rate limits and error mapping are shared with the UI. GitHub errors come back as tool results with `isError: true`.
 
 ## 6. GitHub App permission matrix
 
@@ -221,6 +239,7 @@ Why not the Contents API `PUT`: it only checks the file's blob SHA, not the bran
 | P5 | Editor: graph of all files, `needs` via arrows, add/delete jobs, properties panel, YAML tab, pinned layout, validation, diff | spec A1–A3, A10, A11 pass on fixtures |
 | P6 | Publish: multi-file commit/PR, stale/protected | spec A4, A7 |
 | P7 | Full UI editing: new/delete workflow, triggers and inputs panel, job `uses`/`with`/`env`/steps, entry branch writes, empty states | spec A12–A15 |
+| P8 | MCP server + OAuth for agents (§5.4) | an MCP client signs in, lists runs, dispatches; refresh works after 8 h |
 
 ## 11. Acceptance (Playwright + test org)
 

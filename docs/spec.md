@@ -177,7 +177,7 @@ Check runs for jobs from a reusable workflow are named `<caller job> / <called j
 - One public GitHub App. A user installs it on their account or org and picks repositories.
 - Sign-in via [user authorization](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app): `state` + PKCE (`S256`).
 - Effective permissions = user permissions ∩ App permissions ∩ installation repositories (per the docs).
-- The token lives 8 h. No refresh token is stored: sign in again after expiry.
+- The token lives 8 h. Browser session: no refresh token is kept, sign in again after expiry. Agents (MCP, §5.4): the refresh token is kept inside the agent's own encrypted refresh token, so the agent refreshes without signing in again (GitHub refresh token: 6 months, rotated on use).
 - The token stays on the server (Worker), in an encrypted `HttpOnly` cookie. Never in JS, localStorage or logs.
 - Installation tokens are not used at all, including as a fallback when a write is denied.
 
@@ -203,6 +203,15 @@ App webhooks are off.
 | PR to `ci` | write (branch in the same repo) | Contents:w, Workflows:w, PR:w | GitHub + server |
 
 The UI hides or disables buttons based on the repo `permissions` from the API, with a "write access required" hint. That's only a hint: GitHub always makes the real decision, and 403/404/422 errors are shown as is.
+
+### 5.4 Agents (MCP)
+
+- Remote MCP server on the same Worker: `POST /mcp` (Streamable HTTP, JSON responses, stateless). No separate backend, no storage.
+- Auth: MCP authorization (OAuth 2.1 + PKCE + dynamic client registration). The Worker is the authorization server for MCP clients and wraps GitHub App sign-in. The agent ends up with the same GitHub App user token and the same permissions as in the browser.
+- The user sees a consent page "Allow <client> (<redirect host>) to act on GitHub as you" before GitHub sign-in.
+- Our access token = encrypted `{GitHub token, exp}` (8 h), our refresh token = encrypted `{GitHub refresh token}`. Refresh goes through the Worker to GitHub; both GitHub tokens rotate.
+- Limits of the stateless design: an authorization code can't be strictly single-use (TTL 60 s + PKCE); our tokens can't be revoked one by one (revoke on GitHub or rotate `SESSION_KEY`); two concurrent refreshes with one refresh token: the second fails, the agent signs in again.
+- Tools: `list_repos`, `list_workflows`, `list_runs`, `get_run` (jobs, steps, artifacts, `result.json`), `get_job_log` (tail), `get_file`, `get_ci_tree`, `dispatch`, `publish`. Same rules and checks as the UI (§5.3, §7).
 
 ## 6. Sections and UI flows
 

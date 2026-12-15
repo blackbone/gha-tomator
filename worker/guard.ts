@@ -1,9 +1,13 @@
 import { createMiddleware } from "hono/factory";
 import type { HonoEnv, Session } from "./env";
-import { clearCookie, getSealed } from "./session";
+import { clearCookie, getSealed, unseal } from "./session";
+
+export const ACCESS_AAD = "mat";
 
 /** Mutations: same Origin + custom header + JSON body (forces CORS preflight cross-origin). */
 export const csrf = createMiddleware<HonoEnv>(async (c, next) => {
+  // A bearer token is never attached by a browser on its own: no CSRF surface (agents, /mcp).
+  if (bearer(c.req.header("authorization"))) return next();
   const origin = c.req.header("origin");
   if (origin !== new URL(c.req.url).origin || c.req.header("x-requested-with") !== "gha-tomator") return c.json({ error: "csrf" }, 403);
   if (c.req.method !== "POST" || c.req.path.startsWith("/auth/")) return next();
@@ -11,10 +15,14 @@ export const csrf = createMiddleware<HonoEnv>(async (c, next) => {
   return next();
 });
 
+const bearer = (h?: string) => /^Bearer\s+(\S+)$/i.exec(h ?? "")?.[1];
+
+/** Cookie session (browser) or `Authorization: Bearer <MCP access token>` (agents); both hold a `Session`. */
 export const session = createMiddleware<HonoEnv>(async (c, next) => {
-  const s = await getSealed<Session>(c, "s");
+  const b = bearer(c.req.header("authorization"));
+  const s = b ? await unseal<Session>(c.env, b, ACCESS_AAD) : await getSealed<Session>(c, "s");
   if (!s || s.exp * 1000 < Date.now() + 30_000) {
-    if (s) clearCookie(c, "s");
+    if (s && !b) clearCookie(c, "s");
     return c.json({ error: "unauthenticated" }, 401);
   }
   c.set("session", s);

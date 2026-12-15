@@ -7,6 +7,9 @@ import { read, repo } from "./routes/read";
 import { write } from "./routes/write";
 import { ci } from "./routes/ci";
 import { actions } from "./routes/actions";
+import { oauth, wellKnown } from "./oauth";
+import { mcp } from "./mcp";
+import { cors } from "hono/cors";
 
 const api = new Hono<HonoEnv>()
   .use(async (c, next) => {
@@ -24,15 +27,30 @@ const api = new Hono<HonoEnv>()
   // A sub-app's notFound is ignored once mounted via app.route; catch-all keeps unknown /api/* off the SPA fallback.
   .all("*", (c) => c.json({ error: "not found" }, 404));
 
-const app = new Hono<HonoEnv>()
+const app: Hono<HonoEnv> = new Hono<HonoEnv>()
   .use(async (c, next) => {
     await next();
-    c.header("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com data:; style-src 'self' 'unsafe-inline'; connect-src 'self'");
+    // Pages that set their own (OAuth consent) keep it.
+    if (!c.res.headers.has("Content-Security-Policy")) c.header("Content-Security-Policy", "default-src 'self'; img-src 'self' https://avatars.githubusercontent.com data:; style-src 'self' 'unsafe-inline'; connect-src 'self'");
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "same-origin");
   })
   .route("/auth", auth)
   .route("/api", api)
+  .route("/.well-known", wellKnown)
+  .route("/oauth", oauth)
+  .use("/mcp", cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type", "Mcp-Protocol-Version", "Mcp-Session-Id"], exposeHeaders: ["WWW-Authenticate", "Mcp-Session-Id"] }))
+  // Tools call /api in-process with the caller's bearer token.
+  .post("/mcp", (c) =>
+    mcp(c, async (path, init = {}) =>
+      app.request(
+        new URL(`/api${path}`, c.req.url).toString(),
+        { method: init.method ?? "GET", headers: { Authorization: c.req.header("authorization")!, ...(init.body !== undefined && { "Content-Type": "application/json" }) }, body: init.body === undefined ? undefined : JSON.stringify(init.body) },
+        c.env,
+      ),
+    ),
+  )
+  .all("/mcp", (c) => c.body(null, 405, { Allow: "POST" }))
   .all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
 app.onError(onGhError);

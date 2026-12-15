@@ -65,6 +65,6 @@ Per Worker, under Settings → Variables and Secrets:
 ## Secrets
 
 - The repository stores no tokens. `.dev.vars` is gitignored.
-- A user's GitHub access token lives only in their own encrypted `HttpOnly` cookie, for at most 8 hours. It is never sent to the browser's JS, stored or logged. No refresh token is kept.
+- A user's GitHub access token lives only in their own encrypted `HttpOnly` cookie, for at most 8 hours. It is never sent to the browser's JS, stored or logged. No refresh token is kept for the browser. Agents connect over MCP at `/mcp` (OAuth with dynamic client registration); their token and GitHub refresh token live only inside the encrypted tokens the agent holds, so the agent refreshes without signing in again.
 - The server has two secrets: the App client secret (GitHub requires it to exchange the sign-in code for a token) and `SESSION_KEY`, which encrypts the cookie. Both are Cloudflare secrets, or in `.dev.vars` locally.
 - No personal access token, installation token or App private key is used anywhere.

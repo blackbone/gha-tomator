@@ -87,6 +87,17 @@ export const repo = new Hono<HonoEnv>()
       return c.json({ result: null, error: "result.json is not JSON" });
     }
   })
+  /** Plain-text job log, last `tail` bytes (default 64 KB, max 256 KB). */
+  .get("/jobs/:id{[0-9]+}/log", async (c) => {
+    const tail = Math.min(Math.max(Number(c.req.query("tail")) || 65_536, 1024), 262_144);
+    const z = await ghFetch(c, `/repos/${c.req.param("o")}/${c.req.param("r")}/actions/jobs/${c.req.param("id")}/logs`, { redirect: "manual" });
+    const loc = z.headers.get("location");
+    if (!loc) throw await ghError(z);
+    const blob = await fetch(loc); // short-lived signed URL, no auth header
+    if (!blob.ok) throw new GhError(502, { message: `log download ${blob.status}` });
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    return c.json({ size: buf.length, truncated: buf.length > tail, text: new TextDecoder().decode(buf.subarray(Math.max(0, buf.length - tail))) });
+  })
   .get("/file", async (c) => {
     const path = c.req.query("path") ?? "";
     if (!/^[\w./-]+$/.test(path) || path.includes("..")) return c.json({ error: "bad path" }, 400);

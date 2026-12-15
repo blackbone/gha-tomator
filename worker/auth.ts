@@ -3,12 +3,13 @@ import type { HonoEnv, Session } from "./env";
 import { b64u, clearCookie, getSealed, setSealed } from "./session";
 import { csrf } from "./guard";
 import { safeBack, signInErrorUrl, type SignInError } from "../shared/auth";
+import { mcpCallback, type McpAuthReq } from "./oauth";
 
-const rand = (n = 32) => b64u(crypto.getRandomValues(new Uint8Array(n)));
-async function s256(v: string) {
+export const rand = (n = 32) => b64u(crypto.getRandomValues(new Uint8Array(n)));
+export async function s256(v: string) {
   return b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v))));
 }
-const redirectUri = (url: string) => new URL("/auth/callback", url).toString();
+export const redirectUri = (url: string) => new URL("/auth/callback", url).toString();
 
 /** Classifies the callback query before any network call; null = state is ours, go exchange `code`. */
 export function callbackCheck(q: { code?: string; state?: string; error?: string }, saved: { state: string } | null): SignInError | "restart" | null {
@@ -19,16 +20,24 @@ export function callbackCheck(q: { code?: string; state?: string; error?: string
   return q.code ? null : "exchange";
 }
 
-/** Code → user token; null on any failure (GitHub's body is never shown to the user). */
-export async function exchangeCode(env: { GITHUB_CLIENT_ID: string; GITHUB_CLIENT_SECRET: string }, code: string, verifier: string, redirect_uri: string) {
+type Creds = { GITHUB_CLIENT_ID: string; GITHUB_CLIENT_SECRET: string };
+export type GhTokens = { tok: string; ttl: number; rt?: string; rttl?: number };
+
+/** POST to GitHub's token endpoint; null on any failure (GitHub's body is never shown to the user). */
+async function tokenCall(env: Creds, body: Record<string, string>): Promise<GhTokens | null> {
   const r = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code, redirect_uri, code_verifier: verifier }),
+    body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, ...body }),
   }).catch(() => null);
-  const t = r?.ok ? await r.json<{ access_token?: string; expires_in?: number }>().catch(() => null) : null;
-  return t?.access_token ? { tok: t.access_token, ttl: t.expires_in ?? 8 * 3600 } : null;
+  const t = r?.ok ? await r.json<{ access_token?: string; expires_in?: number; refresh_token?: string; refresh_token_expires_in?: number }>().catch(() => null) : null;
+  return t?.access_token ? { tok: t.access_token, ttl: t.expires_in ?? 8 * 3600, rt: t.refresh_token, rttl: t.refresh_token_expires_in } : null;
 }
+
+/** Code → user token (+ refresh token when the App has expiring tokens). */
+export const exchangeCode = (env: Creds, code: string, verifier: string, redirect_uri: string) => tokenCall(env, { code, redirect_uri, code_verifier: verifier });
+/** Refresh token → new pair; GitHub rotates the refresh token. */
+export const refreshGh = (env: Creds, rt: string) => tokenCall(env, { grant_type: "refresh_token", refresh_token: rt });
 
 /** Token → GitHub user; null on any failure. */
 export async function fetchUser(tok: string) {
@@ -51,8 +60,9 @@ export const auth = new Hono<HonoEnv>()
     return c.redirect(u.toString());
   })
   .get("/callback", async (c) => {
-    const o = await getSealed<{ state: string; verifier: string; back: string }>(c, "oauth");
+    const o = await getSealed<{ state: string; verifier: string; back: string; mcp?: McpAuthReq }>(c, "oauth");
     clearCookie(c, "oauth");
+    if (o?.mcp) return mcpCallback(c, o as Required<typeof o>);
     const fail = (e: SignInError) => c.redirect(signInErrorUrl(e, o?.back));
     const check = callbackCheck(c.req.query(), o);
     if (check === "restart") return c.redirect("/auth/login");
