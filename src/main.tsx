@@ -13,11 +13,33 @@ import { Repos } from "@/features/repos/Repos";
 import { Install } from "@/features/auth/Install";
 import { Actions } from "@/features/actions/Actions";
 import { RunCard } from "@/features/runs/RunCard";
+import { registerTools } from "@/lib/webmcp";
+import { SIGN_IN_DESCRIPTION } from "@shared/signIn";
 
 // Lazy: keeps @xyflow/react and the editor out of the main chunk (checked by scripts/check-main-chunk.mjs).
 const Editor = lazy(() => import("@/features/editor/Editor").then((m) => ({ default: m.Editor })));
 
 if (localStorage.theme === "light") document.documentElement.classList.remove("dark");
+
+// Public and outside AuthGate, so agents find it before /api/me answers; it never starts sign-in.
+registerTools([
+  {
+    name: "get_panel_help",
+    description: "Explains what the gha-tomator panel does, how a user signs in and where workflows and runs are. Public; reads no account data.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    outputSchema: {
+      type: "object",
+      properties: { about: { type: "string" }, signIn: { type: "string" }, navigation: { type: "string" }, tools: { type: "string" } },
+      required: ["about", "signIn", "navigation", "tools"],
+    },
+    execute: async () => ({
+      about: `gha-tomator: ${SIGN_IN_DESCRIPTION} It lists workflow runs, starts manual (workflow_dispatch) runs and edits workflows as a graph.`,
+      signIn: "The user clicks \"Sign in with GitHub\" and approves on GitHub; agents cannot sign in for them. If the GitHub App is not installed, /install links to its install page.",
+      navigation: "After sign-in, / lists repositories. /{owner}/{repo}/actions lists workflows and runs, filterable by workflow, branch, event, status and commit SHA; Run workflow starts a manual run. /{owner}/{repo}/runs/{id} shows a run with jobs and logs. /{owner}/{repo}/editor edits workflows locally until the user publishes.",
+      tools: "Signed in, the current screen adds tools: search_repositories and open_actions on the repository list; list_workflows, list_runs and open_run on Actions. The commit SHA filter, Run workflow, New workflow and Add job forms can be filled, but only the user submits them.",
+    }),
+  },
+]);
 
 const qc = new QueryClient({
   defaultOptions: {

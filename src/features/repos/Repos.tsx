@@ -1,19 +1,20 @@
 import { useInfiniteQuery, useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, Navigate } from "react-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { Link, Navigate, useNavigate } from "react-router";
 import { api, errorText, repoPath } from "@/api/client";
-import type { Installation, Perms, RepoItem, Run } from "@/api/types";
+import type { Installation, RepoItem, Run } from "@/api/types";
 import { Page } from "@/components/Layout";
 import { Alert, Button, Input, Pill } from "@/components/ui";
 import { StatusText } from "@/components/status";
 import { useMe } from "@/features/auth/auth";
 import { installUrl, useInstallations } from "@/features/auth/Install";
 import { ago } from "@/lib/utils";
-import { orderInstallations, orderRepos } from "./order";
+import { useWebMcpTools } from "@/lib/webmcp";
+import { orderInstallations } from "./order";
+import { access, instRepos, loadedRepos, pickerTools, PREVIEW, shownRepos } from "./tools";
 import { orgSsoUrl } from "@/api/sso";
 import { ErrorText, ssoUrlOf } from "@/components/ErrorText";
-
-export const access = (p?: Perms) => (!p ? "—" : p.admin ? "admin" : p.maintain ? "maintain" : p.push ? "write" : p.triage ? "triage" : "read");
 
 function useInView<T extends Element>() {
   const ref = useRef<T>(null);
@@ -40,23 +41,15 @@ function LastRun({ repo }: { repo: RepoItem }) {
   );
 }
 
-const PREVIEW = 5;
-function Group({ inst, me, filter, slug, ssoHidden }: { inst: Installation; me: string; filter: string; slug: string | null; ssoHidden: boolean }) {
-  const [all, setAll] = useState(false);
-  const q = useInfiniteQuery({
-    queryKey: ["inst-repos", inst.id],
-    queryFn: ({ pageParam }) => api<{ total: number; repos: RepoItem[]; sso_partial?: string[] }>(`/api/installations/${inst.id}/repos?per_page=100&page=${pageParam}`),
-    initialPageParam: 1,
-    getNextPageParam: (last, pages) => (pages.reduce((n, p) => n + p.repos.length, 0) < last.total ? pages.length + 1 : undefined),
-    staleTime: 60_000,
-  });
+type GroupProps = { inst: Installation; me: string; filter: string; slug: string | null; ssoHidden: boolean; all: boolean; onToggle(id: number): void };
+function Group({ inst, me, filter, slug, ssoHidden, all, onToggle }: GroupProps) {
+  const q = useInfiniteQuery(instRepos(inst.id));
   const wantAll = all || !!filter;
   useEffect(() => {
     if (wantAll && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage();
   }, [wantAll, q.hasNextPage, q.isFetchingNextPage, q]);
-  const repos = useMemo(() => orderRepos(q.data?.pages.flatMap((p) => p.repos) ?? []), [q.data]);
-  const f = filter.toLowerCase();
-  const shown = filter ? repos.filter((r) => r.full_name.toLowerCase().includes(f)) : all ? repos : repos.slice(0, PREVIEW);
+  const repos = useMemo(() => loadedRepos(q.data), [q.data]);
+  const shown = useMemo(() => shownRepos(repos, filter, all), [repos, filter, all]);
   const total = q.data?.pages[0]?.total ?? 0;
   if (filter && q.isSuccess && !shown.length && !q.hasNextPage) return null;
   const personal = inst.account.login === me;
@@ -90,7 +83,7 @@ function Group({ inst, me, filter, slug, ssoHidden }: { inst: Installation; me: 
       {!filter && total > PREVIEW && (
         <div className="px-4 py-2.5 border-t border-border-soft flex justify-between text-[13px] text-fg-muted">
           <span>{shown.length} of {total}</span>
-          <button className="text-accent cursor-pointer" onClick={() => setAll(!all)}>{all ? "Show less" : "Show all"}</button>
+          <button className="text-accent cursor-pointer" onClick={() => onToggle(inst.id)}>{all ? "Show less" : "Show all"}</button>
         </div>
       )}
       {q.isSuccess && total === 0 && (
@@ -105,13 +98,28 @@ function Group({ inst, me, filter, slug, ssoHidden }: { inst: Installation; me: 
 export function Repos() {
   const me = useMe().data!;
   const [filter, setFilter] = useState("");
+  // groups showing every repo ("Show all"); lifted here so open_actions sees the same links
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
+  const toggle = useCallback((id: number) => setExpanded((s) => {
+    const n = new Set(s);
+    if (!n.delete(id)) n.add(id);
+    return n;
+  }), []);
   const q = useInstallations();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   // only lists without data (what resetQueries leaves), not search/"Show all" page loads or focus refetches
   const checking = useIsFetching({ queryKey: ["inst-repos"], predicate: (x) => x.state.data === undefined }) > 0 || q.isFetching;
   const insts = useMemo(() => orderInstallations(q.data?.installations ?? [], me.login), [q.data, me.login]);
   // org ids the installations list hid or flagged until the token is SAML-authorized
   const ssoOrgs = useMemo(() => new Set(q.data?.sso_partial), [q.data?.sso_partial]);
+  const search = filter.trim();
+  // WebMCP: registered while the picker is mounted; flushSync commits the search so open_actions sees its links at once
+  const tools = useMemo(
+    () => pickerTools({ qc, me: me.login, insts, filter: search, expanded, navigate, search: (v) => flushSync(() => setFilter(v)) }),
+    [qc, me.login, insts, search, expanded, navigate],
+  );
+  useWebMcpTools(tools);
 
   if (q.isSuccess && !insts.length) return <Navigate to="/install" replace />;
 
@@ -126,7 +134,7 @@ export function Repos() {
       {q.isPending && <div className="text-fg-muted">Loading installations…</div>}
       {q.isError && <Alert><ErrorText error={q.error} /></Alert>}
       {[...ssoOrgs].some((id) => !insts.some((i) => String(i.account.id) === id)) && <Alert kind="warn">Some organizations are hidden until you authorize your token for their SAML SSO on GitHub.</Alert>}
-      {insts.map((i) => <Group key={i.id} inst={i} me={me.login} filter={filter.trim()} slug={me.appSlug} ssoHidden={ssoOrgs.has(String(i.account.id))} />)}
+      {insts.map((i) => <Group key={i.id} inst={i} me={me.login} filter={search} slug={me.appSlug} ssoHidden={ssoOrgs.has(String(i.account.id))} all={expanded.has(i.id)} onToggle={toggle} />)}
       <div className="border border-border rounded-lg px-4 py-3 flex flex-wrap items-center gap-3 text-[13px] text-fg-muted">
         <span className="flex-[1_1_320px]">
           <span className="text-fg font-medium">Don't see an organization?</span> An org owner must{" "}
