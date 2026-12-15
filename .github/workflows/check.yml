@@ -1,0 +1,64 @@
+name: Check
+
+on:
+  workflow_call:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # actions/checkout inits a SHA-1 repo and this one is SHA-256, so check out with git directly
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth=50 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "+$GITHUB_REF:refs/ci"
+          # check out the triggering commit, not the ref tip; a recomputed PR merge ref drops it
+          git checkout -q --detach "$GITHUB_SHA" || { echo "::error::$GITHUB_SHA is no longer in $GITHUB_REF (ref moved); re-run from the latest commit"; exit 1; }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm i --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - id: playwright
+        run: echo "version=$(pnpm exec playwright --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --with-deps chromium
+      - if: steps.browsers.outputs.cache-hit == 'true'
+        run: pnpm exec playwright install-deps chromium
+      # The required run: Playwright serves this commit's own build from the step above.
+      - run: pnpm e2e
+      # Separate run against the repo variable PREVIEW_URL, only when the preview reports the PR head (push: the commit) as its build.
+      - id: preview
+        run: node scripts/preview-url.mjs
+        env:
+          PREVIEW_URL: ${{ vars.PREVIEW_URL }}
+          PREVIEW_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      # A preview failure is reported but never fails the required result above.
+      - if: steps.preview.outputs.url
+        continue-on-error: true
+        run: pnpm e2e
+        env:
+          BASE_URL: ${{ steps.preview.outputs.url }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
