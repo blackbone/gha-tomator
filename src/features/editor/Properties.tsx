@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Button, Input } from "@/components/ui";
 import { plural } from "@/lib/utils";
@@ -8,6 +8,7 @@ import { CI, fileKey, fileLayout, fileName, nodeId, splitNode } from "./model";
 import { blockReason, commitDraft, fieldsOf, readonlyFacts, splitFileKey } from "./properties-lib";
 import { useEditor, writableBranches, type EditorStore } from "./store";
 import { normalizeOn, runNameMissing, Triggers } from "./Triggers";
+import { ActionSearch, SearchButton, useActionHints } from "./ActionSearch";
 import { caption, Comment, IconX, KV, moved, show, Small, Txt } from "./widgets";
 
 /**
@@ -206,8 +207,7 @@ function Steps({ job, disabled, onChange, comment, setComment }: { job: JobInfo;
           <Comment label={`step ${i + 1} comment`} value={comment(i)} disabled={disabled} onCommit={(v) => setComment(i, v)} />
           {"uses" in s ? (
             <>
-              <Txt aria-label={`step ${i + 1} uses`} placeholder="actions/checkout@v4" value={show(s.uses)} disabled={disabled} onCommit={(v) => put(i, "uses", v)} />
-              <KV label={`step ${i + 1} with`} value={s.with && typeof s.with === "object" ? (s.with as Record<string, unknown>) : undefined} disabled={disabled} onChange={(v) => put(i, "with", Object.keys(v).length ? v : undefined)} />
+              <UsesStep n={i + 1} step={s} disabled={disabled} onChange={(v) => onChange(steps.map((x, j) => (j === i ? v : x)))} />
             </>
           ) : (
             <Txt multiline aria-label={`step ${i + 1} run`} placeholder="run" value={show(s.run)} disabled={disabled} onCommit={(v) => put(i, "run", v)} />
@@ -224,6 +224,27 @@ function Steps({ job, disabled, onChange, comment, setComment }: { job: JobInfo;
         </div>
       )}
     </div>
+  );
+}
+
+/** `uses` + `with` of a step; inputs of the action as `with` hints; catalog search replaces `uses` and adds its required inputs. */
+function UsesStep({ n, step, disabled, onChange }: { n: number; step: Step; disabled: boolean; onChange: (s: Step) => void }) {
+  const hints = useActionHints(step.uses);
+  const [search, setSearch] = useState(false);
+  const w = step.with && typeof step.with === "object" ? (step.with as Record<string, unknown>) : undefined;
+  const set = (k: string, v: unknown) => onChange(Object.fromEntries(Object.entries({ ...step, [k]: v }).filter(([, x]) => x !== undefined && x !== "")));
+  return (
+    <>
+      <div className="flex items-center gap-1">
+        <Txt aria-label={`step ${n} uses`} placeholder="actions/checkout@v4" className="flex-1" value={show(step.uses)} disabled={disabled} onCommit={(v) => set("uses", v)} />
+        {!disabled && <SearchButton label={`Search action for step ${n}`} onClick={() => setSearch(!search)} />}
+      </div>
+      {search && <ActionSearch onClose={() => setSearch(false)} onPick={(uses, keys) => {
+        const nw = { ...w, ...Object.fromEntries(keys.filter((k) => !(k in (w ?? {}))).map((k) => [k, ""])) };
+        onChange(Object.fromEntries(Object.entries({ ...step, uses, with: Object.keys(nw).length ? nw : undefined }).filter(([, x]) => x !== undefined)));
+      }} />}
+      <KV label={`step ${n} with`} value={w} hints={hints} disabled={disabled} onChange={(v) => set("with", Object.keys(v).length ? v : undefined)} />
+    </>
   );
 }
 

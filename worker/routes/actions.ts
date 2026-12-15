@@ -1,0 +1,86 @@
+import { Hono } from "hono";
+import { parse } from "yaml";
+import type { HonoEnv } from "../env";
+import { gh, ghFetch, ghError } from "../gh";
+import type { ActionHit, ActionInfo } from "../../src/api/types";
+
+
+/** `owner/repo[/sub/path][@ref]` of a step's `uses`; null for local (`./x`) and `docker://` actions. */
+export function splitAction(uses: string) {
+  const m = /^([A-Za-z0-9][\w-]*)\/([\w.-]+)((?:\/[\w.-]+)*)(?:@([\w./-]+))?$/.exec(uses.trim());
+  if (!m || [m[2], ...m[3]!.split("/").slice(1)].some((x) => x === "." || x === "..")) return null;
+  return { owner: m[1]!, repo: m[2]!, path: m[3]!.slice(1), ref: m[4] };
+}
+
+/** Major tag (`v4`) when the repo has one for the latest release (`v4.2.2`), else the release tag itself. */
+export function pickVersion(latest: string | undefined, tags: string[]) {
+  if (!latest) return tags[0] ?? "";
+  const major = /^(v?\d+)\./.exec(latest)?.[1];
+  return major && tags.includes(major) ? major : latest;
+}
+
+/** `inputs:` of an action.yml as a list; bad YAML gives none. */
+export function inputsOf(text: string): Pick<ActionInfo, "name" | "description" | "inputs"> {
+  let y: any;
+  try {
+    y = parse(text);
+  } catch {
+    return { inputs: [] };
+  }
+  const ins = y?.inputs && typeof y.inputs === "object" ? y.inputs : {};
+  return {
+    name: typeof y?.name === "string" ? y.name : undefined,
+    description: typeof y?.description === "string" ? y.description : undefined,
+    inputs: Object.entries<any>(ins).map(([key, v]) => ({
+      key,
+      required: v?.required === true || v?.required === "true",
+      ...(v?.default !== undefined && v?.default !== null && { default: String(v.default) }),
+      ...(typeof v?.description === "string" && { description: v.description.trim() }),
+    })),
+  };
+}
+
+/** One Marketplace result → hit; `externalUsesPathPrefix` is what goes before `@` in `uses:` (`owner/repo[/path]`). */
+export function toHit(x: any): ActionHit | null {
+  const repo = typeof x?.externalUsesPathPrefix === "string" ? x.externalUsesPathPrefix.replace(/@.*$/, "").replace(/\/+$/, "") : "";
+  if (!splitAction(repo)) return null;
+  return { repo, name: String(x.name ?? repo), description: String(x.description ?? ""), verified: !!x.isVerifiedOwner, stars: typeof x.stars === "number" ? x.stars : null, url: `https://github.com/marketplace/actions/${x.slug}` };
+}
+
+export const actions = new Hono<HonoEnv>()
+  /**
+   * GitHub Marketplace search. No public API: the Marketplace page answers JSON (`{results, totalPages}`) to
+   * `Accept: application/json`. Unofficial, so a change on GitHub's side shows up as a 502 in the search box only.
+   */
+  .get("/actions/search", async (c) => {
+    const q = (c.req.query("q") ?? "").trim().slice(0, 100);
+    if (q.length < 2) return c.json({ results: [] });
+    const r = await fetch(`https://github.com/marketplace?type=actions&query=${encodeURIComponent(q)}`, { headers: { Accept: "application/json", "User-Agent": "gha-tomator" } });
+    const j: any = r.ok && r.headers.get("content-type")?.includes("json") ? await r.json().catch(() => null) : null;
+    if (!Array.isArray(j?.results)) return c.json({ error: "marketplace", message: `Marketplace search failed (${r.status})` }, 502);
+    return c.json({ results: j.results.map(toHit).filter(Boolean) });
+  })
+  /** Version suggestion, tags and inputs of an action, for `uses` steps. `?uses=owner/repo[/path][@ref]`. */
+  .get("/actions/info", async (c) => {
+    const a = splitAction(c.req.query("uses") ?? "");
+    if (!a) return c.json({ error: "bad uses", message: "expected owner/repo[/path][@ref]" }, 400);
+    const base = `/repos/${a.owner}/${a.repo}`;
+    const [tags, rel] = await Promise.all([
+      gh<{ name: string }[]>(c, `${base}/tags?per_page=100`),
+      ghFetch(c, `${base}/releases/latest`).then(async (r) => (r.ok ? ((await r.json()) as { tag_name: string }).tag_name : undefined)),
+    ]);
+    const names = tags.map((t) => t.name);
+    const version = pickVersion(rel, names);
+    const ref = a.ref || version;
+    let meta: ReturnType<typeof inputsOf> = { inputs: [] };
+    for (const f of ["action.yml", "action.yaml"]) {
+      const r = await ghFetch(c, `${base}/contents/${a.path ? `${a.path}/` : ""}${f}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`, { headers: { Accept: "application/vnd.github.raw+json" } });
+      if (r.ok) {
+        meta = inputsOf(await r.text());
+        break;
+      }
+      if (r.status !== 404) throw await ghError(r);
+    }
+    const out: ActionInfo = { repo: `${a.owner}/${a.repo}`, path: a.path, ref, version, tags: names.slice(0, 30), ...meta };
+    return c.json(out);
+  });

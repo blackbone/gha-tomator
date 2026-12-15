@@ -6,6 +6,7 @@ import { onGhError } from "./gh";
 import { read, repo } from "./routes/read";
 import { write } from "./routes/write";
 import { ci } from "./routes/ci";
+import { actions } from "./routes/actions";
 
 const api = new Hono<HonoEnv>()
   .use(async (c, next) => {
@@ -15,6 +16,7 @@ const api = new Hono<HonoEnv>()
   .use(session)
   .on(["POST", "PUT", "PATCH", "DELETE"], "*", csrf)
   .route("/", read)
+  .route("/", actions)
   .use("/r/:o/:r/*", repoParams)
   .route("/r/:o/:r", repo)
   .route("/r/:o/:r", write)

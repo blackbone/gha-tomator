@@ -37,6 +37,13 @@ async function mock(page: Page, f: Fake) {
         skipped: [],
         files: Object.entries(f.files).flatMap(([branch, fs]) => Object.entries(fs).map(([path, text]) => ({ branch, path, text, oid: "x" }))),
       });
+    if (p === "/api/actions/search")
+      return json(route, { results: u.searchParams.get("q") === "setup node" ? [{ repo: "actions/setup-node", name: "Setup Node.js environment", description: "Setup a Node.js environment", verified: true, stars: 5000, url: "" }] : [] });
+    if (p === "/api/actions/info") {
+      const repo = u.searchParams.get("uses")!.split("@")[0]!;
+      const inputs = repo === "actions/setup-node" ? [{ key: "node-version", required: true, description: "Version Spec" }, { key: "cache", required: false }] : [{ key: "fetch-depth", required: false, default: "1" }];
+      return json(route, { repo, path: "", ref: "v5", version: "v5", tags: ["v5"], inputs });
+    }
     if (p === `${BASE}/publish`) {
       const body = route.request().postDataJSON();
       const branch = body.branch ?? "ci";
@@ -114,6 +121,23 @@ test("editor click-through: empty ci to two published branches", async ({ page }
   await expect(props.getByLabel("step 1 uses", { exact: true })).toHaveValue("actions/checkout@v4");
   await shot(page, "04-job-panel");
 
+  // Marketplace search on a uses step: pick → owner/repo@version + required inputs in `with`, inputs as key hints
+  await props.getByRole("button", { name: "+ uses step" }).click();
+  await props.getByLabel("Search action for step 3").click();
+  await props.getByLabel("Search actions").fill("setup node");
+  await expect(props.getByRole("button", { name: /Setup Node\.js environment/ })).toBeVisible();
+  await props.getByRole("list", { name: "Action results" }).scrollIntoViewIfNeeded();
+  await shot(page, "04a-action-search-open");
+  await props.getByRole("button", { name: /Setup Node\.js environment/ }).click();
+  await expect(props.getByLabel("step 3 uses", { exact: true })).toHaveValue("actions/setup-node@v5");
+  await expect(props.getByLabel("step 3 with node-version", { exact: true })).toBeVisible();
+  await expect(props.getByText("missing required")).toHaveCount(0);
+  await props.getByLabel("step 3 with node-version", { exact: true }).fill("24");
+  await props.getByLabel("step 3 with node-version", { exact: true }).blur();
+  await expect(props.locator("datalist#kv-step\\ 3\\ with option")).toHaveCount(2);
+  await props.getByLabel("step 3 with node-version", { exact: true }).scrollIntoViewIfNeeded();
+  await shot(page, "04b-action-search");
+
   // file panel: triggers and inputs
   await page.getByRole("navigation", { name: "Workflow files" }).getByTitle("ci:.github/workflows/build.yml").click();
   await expect(props.getByRole("checkbox", { name: "workflow_call" })).toBeChecked();
@@ -129,6 +153,8 @@ test("editor click-through: empty ci to two published branches", async ({ page }
   const yaml = page.locator(".cm-content");
   await expect(yaml).toContainText("# compiles everything");
   await expect(yaml).toContainText("GOFLAGS: -mod=mod");
+  await expect(yaml).toContainText("uses: actions/setup-node@v5");
+  await expect(yaml).toContainText("node-version: 24");
   await expect(yaml).toContainText("# what to build");
   await expect(yaml).toContainText("type: boolean");
   await shot(page, "06-yaml");

@@ -46,3 +46,8 @@ export const ofAttempt = (a: Pick<Artifact, "created_at">, runStartedAt: string)
 export const PATCH_HEADER = "X-Gk-Patch";
 /** A missing key means "unchanged since the ETag you sent": merge it over the cached RunDetail. */
 export type RunDetailPatch = Partial<RunDetail>;
+
+/** Action catalog search hit and `uses` details (worker/routes/actions.ts). */
+export type ActionHit = { repo: string; name: string; description: string; verified: boolean; stars: number | null; url: string };
+export type ActionInput = { key: string; required: boolean; default?: string; description?: string };
+export type ActionInfo = { repo: string; path: string; ref: string; version: string; tags: string[]; name?: string; description?: string; inputs: ActionInput[] };

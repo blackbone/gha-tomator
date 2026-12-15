@@ -283,6 +283,9 @@ Job panel (job selected):
 - `needs` chips (also arrows on canvas).
 - Call job (`uses`): `with` key/value table (keys suggested from the called workflow's `workflow_call.inputs`, missing required inputs flagged), `secrets: inherit` toggle.
 - `runs-on` job: `env` key/value table; steps list: each step shows `name` and `run` (multi-line) or `uses` + `with` table; add step (run / uses), delete, move up/down. Other step keys (`id`, `if`, `env`, `shell`, `working-directory`, `continue-on-error`) are kept as is.
+- `uses` step: search button opens a GitHub Marketplace search (actions only). Picking a result sets `uses: owner/repo[/path]@version`, where version is the major tag of the latest release (`v4` for `v4.2.2`) when the repo has it, else the release tag, else the newest tag; required inputs without a default are added to `with` with empty values. For any `owner/repo[/path]@ref`, the inputs of its `action.yml`/`action.yaml` at that ref are suggested as `with` keys, required ones without a default flagged as missing.
+  - Search: Marketplace has no public API. The Worker calls `github.com/marketplace?type=actions&query=…` with `Accept: application/json` (the JSON the Marketplace page itself uses: `results[]` with `name`, `description`, `slug`, `stars`, `isVerifiedOwner`, `externalUsesPathPrefix`). Unofficial: if it changes, the search box shows an error and manual `uses` editing still works.
+  - Version and inputs: REST with the user's token (`tags`, `releases/latest`, `contents/…/action.yml?ref=`).
 - Read-only facts: matrix, concurrency, permissions ("edit in the YAML tab").
 
 Comments:
