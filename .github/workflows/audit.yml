@@ -10,4 +10,4 @@ permissions:
 
 jobs:
   audit:
-    uses: blackbone/githubkins/.github/workflows/audit.yml@ci
+    uses: blackbone/gha-tomator/.github/workflows/audit.yml@ci

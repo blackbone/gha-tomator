@@ -26,7 +26,7 @@ describe("CI entry workflow", () => {
   });
 
   it("has one job, check, that only calls the reusable check workflow from ci, without secrets or deploy", () => {
-    expect(wf.jobs).toEqual({ check: { uses: "blackbone/githubkins/.github/workflows/check.yml@ci" } });
+    expect(wf.jobs).toEqual({ check: { uses: "blackbone/gha-tomator/.github/workflows/check.yml@ci" } });
     expect(ci).not.toMatch(/secrets|deploy/i);
   });
 

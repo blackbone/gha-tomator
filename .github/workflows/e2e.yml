@@ -16,6 +16,6 @@ permissions:
 
 jobs:
   check:
-    uses: blackbone/githubkins/.github/workflows/check.yml@ci
+    uses: blackbone/gha-tomator/.github/workflows/check.yml@ci
     with:
       base_url: ${{ inputs.url }}

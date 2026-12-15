@@ -50,7 +50,7 @@ Access in the panel = what the user can do in the repository ∩ the App permiss
 
 Deploys run in Cloudflare, not in this repo's CI. In the Cloudflare dashboard: Workers & Pages → Create → Import a repository, then link this repo.
 
-| Setting | Production Worker `githubkins` | Preview Worker `githubkins-preview` |
+| Setting | Production Worker `gha-tomator` | Preview Worker `githubkins-preview` |
 |---|---|---|
 | Branch (Settings → Build → Branch control) | production branch (`main`) | branch you deploy for testing |
 | Builds for non-production branches | **off** | **off** |
