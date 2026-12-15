@@ -2,6 +2,14 @@
 
 A stateless web panel for GitHub Actions: runs per workflow with a `workflow_dispatch` form and run cards, plus a CI editor that shows jobs across workflow files as a graph and publishes changes to the `ci` branch as a commit or a PR. GitHub stores everything; the panel (a React SPA served by a Cloudflare Worker) acts only with the signed-in user's GitHub App user token. Spec: [docs/spec.md](docs/spec.md), technical plan: [docs/tech-plan.md](docs/tech-plan.md), UI mockups: [docs/ui/](docs/ui/README.md).
 
+## Projects we looked at
+
+- [workflow-editor.com](https://workflow-editor.com/) ([repo](https://github.com/timoa/workflow-editor)): React Flow canvas, jobs as nodes, `needs` as arrows. Reference for the graph editor; its YAML serializer is not used (drops `strategy`/`concurrency` on `uses` jobs).
+- [FlowForge](https://github.com/cybertron288/flowforge): visual GitHub Actions editor. Source of the idea to query Marketplace's own JSON (`github.com/marketplace?type=actions` with `Accept: application/json`) for action search.
+- [ecosyste.ms](https://packages.ecosyste.ms/) (GitHub Actions registry): evaluated for action search, rejected (no text search in the API).
+- [Repo Fleet](https://repofleet.ai/features): repo/branch picker, stale-file protection, commit or PR.
+- [GitHub "Run workflow"](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow): branch picker and `workflow_dispatch` input form.
+
 ## Local development
 
 ```sh
