@@ -5,6 +5,7 @@ import { exchangeCode, fetchUser, rand, redirectUri, refreshGh, s256, type GhTok
 import { ACCESS_AAD } from "./guard";
 import { seal, setSealed, unseal } from "./session";
 import { signatureDirectory } from "./web-bot-auth";
+import { agentHead } from "./agent";
 
 /**
  * OAuth 2.1 authorization server for MCP clients (tech plan §5.4), wrapping GitHub App sign-in. Stateless: client ids,
@@ -60,7 +61,7 @@ const withQuery = (uri: string, q: Record<string, string | undefined>) => {
 export const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 const page = (c: Context, body: string, status = 200) =>
   c.html(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gha-tomator</title>
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gha-tomator</title>${agentHead(origin(c))}
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d1117;color:#e6edf3;font:15px/1.5 system-ui,sans-serif}
 main{max-width:420px;padding:28px;border:1px solid #30363d;border-radius:12px;background:#161b22}h1{font-size:18px;margin:0 0 12px}
 code{color:#79c0ff}p{color:#9da7b3}.row{display:flex;gap:8px;margin-top:20px}button{flex:1;padding:9px;border-radius:6px;border:1px solid #30363d;font:inherit;cursor:pointer;background:#21262d;color:#e6edf3}

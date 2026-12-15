@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { z } from "zod";
 import type { HonoEnv } from "./env";
 import { esc } from "./oauth";
+import { agentHead } from "./agent";
 import { cookieName } from "./session";
 import { DispatchBody, PublishBody } from "../shared/schemas";
 
@@ -118,13 +119,14 @@ function openapi(c: Context) {
   };
 }
 
-function guide(c: Context) {
+/** The HTML API guide for `origin`; site search indexes it too. */
+export function guideHtml(origin: string) {
   spec ??= build();
-  const o = esc(origin(c));
+  const o = esc(origin);
   const rows = Object.entries(spec.paths)
     .flatMap(([path, ops]) => Object.entries(ops).map(([m, x]) => `<tr><td><code>${m.toUpperCase()} ${esc(path)}</code></td><td>${esc(x.summary)}</td></tr>`))
     .join("");
-  return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gha-tomator API</title>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gha-tomator API</title>${agentHead(origin)}
 <style>body{margin:0 auto;max-width:860px;padding:24px;background:#0d1117;color:#e6edf3;font:15px/1.5 system-ui,sans-serif}a,code{color:#79c0ff}table{border-collapse:collapse;width:100%}td{border-top:1px solid #30363d;padding:6px 8px;vertical-align:top}</style></head><body><main>
 <h1>gha-tomator API</h1>
 <p>Machine-readable: <a href="${o}/api/openapi.json">OpenAPI document</a>, <a href="${o}/.well-known/api-catalog">API catalog</a>, <a href="${o}/api/health">health</a>.</p>
@@ -146,7 +148,7 @@ function guide(c: Context) {
 <li>Exchange the code at <code>POST ${o}/oauth/token</code>; refresh there with <code>grant_type=refresh_token</code>. Access tokens last up to 8 hours.</li>
 </ol>
 <p>Server card: <a href="${o}/.well-known/mcp/server-card.json">${o}/.well-known/mcp/server-card.json</a>.</p>
-</main></body></html>`, 200, PUBLIC);
+</main></body></html>`;
 }
 
 /** RFC 9727 catalog: one RFC 9264 linkset entry per API, absolute for this origin. */
@@ -168,5 +170,5 @@ const open = cors();
 /** Mount at `/api` ahead of the session middleware. */
 export const discovery = new Hono<HonoEnv>()
   .get("/openapi.json", open, (c) => c.json(openapi(c), 200, PUBLIC))
-  .get("/docs", guide)
+  .get("/docs", (c) => c.html(guideHtml(origin(c)), 200, PUBLIC))
   .get("/health", open, (c) => c.json({ status: "ok" }, 200, { "Cache-Control": "no-store" }));
