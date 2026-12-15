@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Link, Navigate, useNavigate } from "react-router";
 import { api, errorText, repoPath } from "@/api/client";
@@ -12,6 +12,7 @@ import { installUrl, useInstallations } from "@/features/auth/Install";
 import { ago } from "@/lib/utils";
 import { useWebMcpTools } from "@/lib/webmcp";
 import { orderInstallations } from "./order";
+import { noMatches, type ReposData } from "./search";
 import { access, instRepos, loadedRepos, pickerTools, PREVIEW, shownRepos } from "./tools";
 import { orgSsoUrl } from "@/api/sso";
 import { ErrorText, ssoUrlOf } from "@/components/ErrorText";
@@ -46,15 +47,17 @@ function Group({ inst, me, filter, slug, ssoHidden, all, onToggle }: GroupProps)
   const q = useInfiniteQuery(instRepos(inst.id));
   const wantAll = all || !!filter;
   useEffect(() => {
-    if (wantAll && q.hasNextPage && !q.isFetchingNextPage) q.fetchNextPage();
-  }, [wantAll, q.hasNextPage, q.isFetchingNextPage, q]);
+    // a failed page stays failed (its error is shown) until "Check again", instead of refetching in a loop
+    if (wantAll && q.hasNextPage && !q.isFetchingNextPage && !q.isFetchNextPageError) q.fetchNextPage();
+  }, [wantAll, q.hasNextPage, q.isFetchingNextPage, q.isFetchNextPageError, q]);
   const repos = useMemo(() => loadedRepos(q.data), [q.data]);
   const shown = useMemo(() => shownRepos(repos, filter, all), [repos, filter, all]);
   const total = q.data?.pages[0]?.total ?? 0;
-  if (filter && q.isSuccess && !shown.length && !q.hasNextPage) return null;
-  const personal = inst.account.login === me;
   const ssoUrl = ssoUrlOf(q.error);
   const sso = ssoUrl ?? (ssoHidden || q.data?.pages.some((p) => p.sso_partial?.length) ? orgSsoUrl(inst.account.login) : undefined);
+  // a group without matches drops out of a search, unless it still has to show its SSO notice (spec §6.0 p.4)
+  if (filter && q.isSuccess && !shown.length && !q.hasNextPage && !sso) return null;
+  const personal = inst.account.login === me;
   return (
     <section className={`border rounded-lg overflow-hidden ${personal ? "border-accent/40" : "border-border"}`}>
       <div className="px-4 py-2.5 bg-panel flex items-center gap-2.5 flex-wrap">
@@ -95,6 +98,27 @@ function Group({ inst, me, filter, slug, ssoHidden, all, onToggle }: GroupProps)
   );
 }
 
+/** Spec §6.0 p.4: true once every installation's full list is loaded and none of it matches `filter`. */
+function useNoMatches(insts: readonly Installation[], filter: string, complete: boolean) {
+  const qc = useQueryClient();
+  const subscribe = useCallback((cb: () => void) => qc.getQueryCache().subscribe(cb), [qc]);
+  const f = complete ? filter.toLowerCase() : "";
+  return useSyncExternalStore(subscribe, () => !!f && noMatches(insts.map((i) => qc.getQueryState<ReposData>(instRepos(i.id).queryKey)), f));
+}
+
+function NoMatches({ onClear }: { onClear: () => void }) {
+  return (
+    <div className="border border-border rounded-lg px-4 py-8 flex flex-col items-center gap-3 text-center">
+      <img src="/tomator/tomator-search.webp" alt="" width={96} height={96} className="w-24 h-24" />
+      <p className="m-0 text-fg font-medium">No repositories found</p>
+      <Button onClick={onClear}>Clear search</Button>
+    </div>
+  );
+}
+
+// `Input` takes no ref; the id lets "Clear search" return focus to the field
+const SEARCH_ID = "repo-search";
+
 export function Repos() {
   const me = useMe().data!;
   const [filter, setFilter] = useState("");
@@ -120,6 +144,8 @@ export function Repos() {
     [qc, me.login, insts, search, expanded, navigate],
   );
   useWebMcpTools(tools);
+  // any org hidden or flagged for SSO makes the results partial: no "nothing found" then
+  const none = useNoMatches(insts, search, q.isSuccess && !ssoOrgs.size);
 
   if (q.isSuccess && !insts.length) return <Navigate to="/install" replace />;
 
@@ -130,11 +156,12 @@ export function Repos() {
         <div className="flex-1" />
         <a href={installUrl(me.appSlug)} target="_blank" rel="noreferrer" className="text-[13px]">Add repositories on GitHub ↗</a>
       </div>
-      <Input aria-label="Search repositories" placeholder="Search repositories" value={filter} onChange={(e) => setFilter(e.target.value)} className="py-2" autoFocus />
+      <Input id={SEARCH_ID} aria-label="Search repositories" placeholder="Search repositories" value={filter} onChange={(e) => setFilter(e.target.value)} className="py-2" autoFocus />
       {q.isPending && <div className="text-fg-muted">Loading installations…</div>}
       {q.isError && <Alert><ErrorText error={q.error} /></Alert>}
       {[...ssoOrgs].some((id) => !insts.some((i) => String(i.account.id) === id)) && <Alert kind="warn">Some organizations are hidden until you authorize your token for their SAML SSO on GitHub.</Alert>}
       {insts.map((i) => <Group key={i.id} inst={i} me={me.login} filter={search} slug={me.appSlug} ssoHidden={ssoOrgs.has(String(i.account.id))} all={expanded.has(i.id)} onToggle={toggle} />)}
+      {none && <NoMatches onClear={() => { setFilter(""); document.getElementById(SEARCH_ID)?.focus(); }} />}
       <div className="border border-border rounded-lg px-4 py-3 flex flex-wrap items-center gap-3 text-[13px] text-fg-muted">
         <span className="flex-[1_1_320px]">
           <span className="text-fg font-medium">Don't see an organization?</span> An org owner must{" "}

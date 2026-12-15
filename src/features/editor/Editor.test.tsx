@@ -237,10 +237,37 @@ describe("Editor properties column", () => {
     expect(col.getByText("lint")).toBeTruthy();
     const runsOn = col.getByLabelText("runs-on") as HTMLInputElement;
     expect(runsOn.value).toBe("ubuntu-latest");
+    expect(col.queryByText("Select a job to see its properties.")).toBeNull();
     fireEvent.change(runsOn, { target: { value: "macos-latest" } });
     fireEvent.blur(runsOn);
     expect(m.store!.getState().texts["ci:.github/workflows/build.yml"]).toContain("runs-on: macos-latest");
     expect(screen.getByText("1 change in 1 file")).toBeTruthy();
+  });
+
+  it("shows the decorative Tomator hint only while nothing is selected", async () => {
+    show();
+    const aside = await screen.findByRole("complementary", { name: "Properties" });
+    const col = within(aside);
+    const tomator = () => aside.querySelector('img[src="/tomator/tomator-editor.webp"]');
+    const hint = () => col.queryByText("Select a job to see its properties.");
+    // above the instructions, without a spoken label
+    expect(tomator()?.getAttribute("alt")).toBe("");
+    expect(col.queryByRole("img")).toBeNull();
+    expect(hint()).toBeTruthy();
+    expect(tomator()!.compareDocumentPosition(hint()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // a file
+    act(() => m.store!.select({ fileKey: "ci:.github/workflows/build.yml" }));
+    expect(col.getByText(".github/workflows/build.yml")).toBeTruthy();
+    expect(tomator()).toBeNull();
+    expect(hint()).toBeNull();
+    // back to nothing
+    act(() => m.store!.select({}));
+    expect(tomator()).toBeTruthy();
+    // a job
+    selectLint();
+    expect(col.getByLabelText("runs-on")).toBeTruthy();
+    expect(tomator()).toBeNull();
+    expect(hint()).toBeNull();
   });
 
   it("deletes the job through the toolbar confirmation", async () => {

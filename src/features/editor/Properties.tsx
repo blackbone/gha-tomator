@@ -27,6 +27,8 @@ export function Properties({ store, canWrite, onDelete, owner = "", repo = "" }:
   if (!fk || text === undefined)
     return (
       <div className={`p-4 flex flex-col gap-1.5 ${caption}`}>
+        {/* decorative (spec §6): no spoken label, the instructions below stay the content */}
+        <img src="/tomator/tomator-editor.webp" alt="" width={80} height={80} decoding="async" className="w-20 h-20 mb-1 self-center" />
         <span>Select a job to see its properties.</span>
         <span className="text-fg-subtle">Click a file frame (or a file on the left) to edit its name and triggers.</span>
         <span className="text-fg-subtle">Drag from a job's right handle to another job to add needs.</span>

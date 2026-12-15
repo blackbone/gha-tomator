@@ -34,6 +34,8 @@ export function Actions() {
   const { branch, sha, event, status } = filters;
   const [shaInput, setShaInput] = useState(sha);
   const showForm = sp.get("run") === "1";
+  const filtered = !!(branch || sha || event || status);
+  const clearFilters = () => { setShaInput(""); set({ branch: null, sha: null, event: null, status: null }); };
 
   const wfs = useQuery(workflowsQuery(owner, repo, base));
   const list = activeWorkflows(wfs.data);
@@ -41,6 +43,8 @@ export function Actions() {
   const runs = useQuery(runsQuery(owner, repo, base, runsParams(filters, list).toString()));
   const canWrite = !!repoQ.data?.permissions?.push;
   const defaultBranch = repoQ.data?.default_branch ?? wfs.data?.default_branch ?? "main";
+  // Only a successful load can be empty: pending and failed queries never reach the empty state (spec §6.1 p.7).
+  const empty = runs.isSuccess && !runs.data.runs.length;
 
   useWebMcpTools(
     actionsTools({
@@ -115,19 +119,33 @@ export function Actions() {
                 toolparamdescription="Head commit SHA of the runs to show (hex); empty clears the filter."
               />
             </form>
-            {(branch || sha || event || status) && <Button variant="ghost" size="sm" onClick={() => { setShaInput(""); set({ branch: null, sha: null, event: null, status: null }); }}>Clear filters</Button>}
+            {filtered && !empty && <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
             <div className="flex-1" />
             <Freshness q={runs} intervalS={POLL} />
           </div>
 
           <Section title="Runs">
             {runs.isError && <div className="p-3"><Alert><ErrorText error={runs.error} /></Alert></div>}
-            {runs.isSuccess && !runs.data.runs.length && <Empty>No runs match.</Empty>}
+            {empty && <NoRuns filtered={filtered} onClear={clearFilters} />}
             {!!runs.data?.runs.length && <RunsTable runs={runs.data.runs} now={now} branch />}
           </Section>
 
         </div>
       </div>
     </Page>
+  );
+}
+
+/**
+ * Empty run list (spec §6.1 p.7): a sleeping Tomator over "No runs yet." or, with filters, "No runs match." plus the
+ * screen's only "Clear filters" action (the toolbar copy hides meanwhile). The illustration is decorative.
+ */
+function NoRuns({ filtered, onClear }: { filtered: boolean; onClear: () => void }) {
+  return (
+    <div className="px-4 py-8 flex flex-col items-center gap-3 text-center text-[13px] text-fg-muted">
+      <img src="/tomator/tomator-sleep.webp" alt="" width={96} height={96} decoding="async" className="w-24 h-24" />
+      <p className="m-0">{filtered ? "No runs match." : "No runs yet."}</p>
+      {filtered && <Button size="sm" onClick={onClear}>Clear filters</Button>}
+    </div>
   );
 }
