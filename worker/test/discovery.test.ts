@@ -58,13 +58,14 @@ describe("API discovery (spec A16)", () => {
           expect(r.headers.get("content-type")!.split(";")[0]).toBe(link.type);
           const text = await r.text();
           if (rel === "status") expect(JSON.parse(text)).toEqual({ status: "ok" });
-          if (rel === "service-doc") for (const s of ["Authorization: Bearer", `${ORIGIN}/mcp`, `${ORIGIN}/auth/login`, "X-Requested-With: gha-tomator"]) expect(text).toContain(s);
+          if (rel === "service-doc") for (const s of ["Authorization: Bearer", `${ORIGIN}/mcp`, `${ORIGIN}/auth/login`, "X-Requested-With: gha-tomator", `${ORIGIN}/.well-known/oauth-protected-resource/mcp`]) expect(text).toContain(s);
           if (rel === "service-desc") {
             const doc = JSON.parse(text);
             expect(doc.openapi).toBe("3.1.0");
             expect(doc.servers).toEqual([{ url: ORIGIN }]);
-            expect(doc.paths["/mcp"].post.security).toEqual([{ oauth: [] }]);
-            expect(doc.security).toEqual([{ session: [] }, { oauth: [] }]);
+            expect(doc.paths["/mcp"].post.security).toEqual([{ oauth: ["mcp"] }]);
+            expect(doc.security).toEqual([{ session: [] }, { oauth: ["mcp"] }]);
+            expect(Object.keys(doc.components.securitySchemes.oauth.flows.authorizationCode.scopes)).toEqual(["mcp"]);
             expect(doc.components.securitySchemes.session).toMatchObject({ type: "apiKey", in: "cookie", name: "__Host-s" });
             expect(doc.components.securitySchemes.oauth.flows.authorizationCode.tokenUrl).toBe(`${ORIGIN}/oauth/token`);
             expect(doc.paths["/api/r/{owner}/{repo}/dispatch"].post.requestBody.content["application/json"].schema.required).toEqual(["workflow", "ref", "inputs"]);
