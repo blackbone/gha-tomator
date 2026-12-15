@@ -1,5 +1,19 @@
 import { expect, test } from "@playwright/test";
 
+test("robots.txt points to the public XML sitemap", async ({ request }) => {
+  const robots = await request.get("/robots.txt");
+  expect(robots.status()).toBe(200);
+  expect(robots.headers()["content-type"]).toMatch(/^text\/plain/);
+  expect((await robots.text()).split(/\r?\n/)).toContain("Sitemap: https://gha-tomator.uprt.dev/sitemap.xml");
+
+  const sitemap = await request.get("/sitemap.xml");
+  expect(sitemap.status()).toBe(200);
+  expect(sitemap.headers()["content-type"]).toMatch(/^(application|text)\/xml/);
+  const xml = await sitemap.text();
+  expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+  expect(xml.match(/<loc>.*?<\/loc>/g)).toEqual(["<loc>https://gha-tomator.uprt.dev/</loc>"]);
+});
+
 test("home shows the sign-in screen", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("gha-tomator", { exact: true })).toBeVisible();
