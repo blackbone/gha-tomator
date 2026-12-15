@@ -14,6 +14,32 @@ const sealed = () => {
 };
 
 describe("API discovery (spec A16)", () => {
+  it("serves the ARD manifest and its public resources before the SPA fallback", async () => {
+    const { get, assets, calls } = sealed();
+    const res = await get(`${ORIGIN}/.well-known/ai-catalog.json`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+    const catalog = await res.json<{ entries: { url: string; representativeQueries: string[] }[] }>();
+    expect(catalog).toMatchObject({
+      specVersion: "1.0",
+      host: { identifier: ORIGIN, displayName: "gha-tomator" },
+      entries: [
+        { type: "application/mcp-server-card+json", url: `${ORIGIN}/.well-known/mcp/server-card.json` },
+        { type: "application/vnd.oai.openapi+json", url: `${ORIGIN}/api/openapi.json` },
+        { type: "application/agent-skills+md", url: `${ORIGIN}/.well-known/agent-skills/diagnose-workflow-run/SKILL.md` },
+      ],
+    });
+    for (const entry of catalog.entries) {
+      expect(entry).toMatchObject({ identifier: /^urn:air:gk\.test:[\w-]+:[\w-]+$/, displayName: expect.stringMatching(/\S/) });
+      expect(entry).not.toHaveProperty("data");
+      expect(entry.representativeQueries.length).toBeGreaterThanOrEqual(2);
+      expect((await get(entry.url)).status).toBe(200);
+    }
+    expect(assets.fetch).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
   it("catalogs /api and /mcp and every link resolves signed out", async () => {
     const { get, assets, calls } = sealed();
     const res = await get(`${ORIGIN}/.well-known/api-catalog`);

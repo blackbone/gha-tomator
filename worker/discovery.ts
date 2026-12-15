@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { HonoEnv } from "./env";
 import { esc } from "./oauth";
 import { agentHead } from "./agent";
+import { skillPath } from "./skills";
 import { cookieName } from "./session";
 import { DispatchBody, PublishBody } from "../shared/schemas";
 
@@ -164,6 +165,38 @@ export function apiCatalog(c: Context) {
     "Content-Type": 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"',
     Link: `<${o}/.well-known/api-catalog>; rel="api-catalog"`,
   });
+}
+
+/** ARD points to public descriptions, not the authenticated operations. */
+export function aiCatalog(c: Context) {
+  const { origin, hostname } = new URL(c.req.url);
+  return c.json({
+    specVersion: "1.0",
+    host: { identifier: origin, displayName: "gha-tomator" },
+    entries: [
+      {
+        identifier: `urn:air:${hostname}:server:gha-tomator`,
+        displayName: "GitHub Actions MCP server",
+        type: "application/mcp-server-card+json",
+        url: `${origin}/.well-known/mcp/server-card.json`,
+        representativeQueries: ["List recent workflow runs on my branch", "Start a manual GitHub Actions workflow"],
+      },
+      {
+        identifier: `urn:air:${hostname}:api:gha-tomator`,
+        displayName: "GitHub Actions panel API",
+        type: "application/vnd.oai.openapi+json",
+        url: `${origin}/api/openapi.json`,
+        representativeQueries: ["Which API lists repository workflows?", "What fields does the workflow dispatch request accept?"],
+      },
+      {
+        identifier: `urn:air:${hostname}:skill:diagnose-workflow-run`,
+        displayName: "Diagnose a failed GitHub Actions run",
+        type: "application/agent-skills+md",
+        url: `${origin}${skillPath}`,
+        representativeQueries: ["Which step failed in my CI run?", "Explain the error in my GitHub Actions job log"],
+      },
+    ],
+  }, 200, PUBLIC);
 }
 
 const open = cors();

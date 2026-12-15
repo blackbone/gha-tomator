@@ -12,7 +12,7 @@ import { oauth, wellKnown } from "./oauth";
 import { skills } from "./skills";
 import { mcp, serverCard } from "./mcp";
 import { cors } from "hono/cors";
-import { apiCatalog, discovery } from "./discovery";
+import { aiCatalog, apiCatalog, discovery } from "./discovery";
 import { searchRoute } from "./search";
 
 const api = new Hono<HonoEnv>()
@@ -48,6 +48,7 @@ const app: Hono<HonoEnv> = new Hono<HonoEnv>()
   .route("/.well-known", wellKnown)
   .route("/.well-known/agent-skills", skills)
   .get("/.well-known/api-catalog", apiCatalog)
+  .get("/.well-known/ai-catalog.json", aiCatalog)
   .get("/.well-known/mcp/server-card.json", serverCard)
   .get("/.well-known/search", searchRoute)
   .route("/oauth", oauth)
