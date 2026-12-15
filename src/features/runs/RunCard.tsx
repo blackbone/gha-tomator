@@ -10,11 +10,12 @@ import { Alert, Empty, Section } from "@/components/ui";
 import { StatusPill, StatusText } from "@/components/status";
 import { Freshness } from "@/components/Freshness";
 import { useRepoParams } from "@/features/repo";
+import { useFavicon, favOf } from "@/lib/favicon";
 import { every, useNow } from "@/lib/poll";
 import { ago, bytes, dur, short } from "@/lib/utils";
 import { ciSha } from "./RunsTable";
 
-const POLL = 7;
+const POLL = 7, HIDDEN = 30;
 type Result = { result: Record<string, unknown> | null; error?: string };
 /** Network errors, 5xx and 429 pass (e.g. after going back online, or after the rate-limit pause); another 4xx answer stays. */
 const transient = (e: unknown) => !(e instanceof ApiError) || e.status >= 500 || e.status === 429;
@@ -67,10 +68,14 @@ export function RunCard() {
     // Right after dispatch the run may 404 for a few seconds: retry with backoff. A run already shown that 404s is gone.
     retry: (n, e) => e instanceof ApiError && e.status === 404 && n < 8 && !qc.getQueryData(key),
     retryDelay,
-    // Stop on completion, and on a lasting error (404/403…) that polling would only repeat.
-    refetchInterval: (query) => (query.state.data?.run.status === "completed" || (query.state.error && !transient(query.state.error)) ? false : every(POLL * 1000)()),
+    // Stop on completion, and on a lasting error (404/403…) that polling would only repeat; slower in a hidden tab.
+    refetchInterval: (query) => (query.state.data?.run.status === "completed" || (query.state.error && !transient(query.state.error)) ? false : every((document.hidden ? HIDDEN : POLL) * 1000)()),
+    // The only query that refreshes in a background tab: it drives the favicon (tech plan §7).
+    refetchIntervalInBackground: true,
   });
   const run = q.data?.run;
+  const gone = q.isError && !transient(q.error);
+  useFavicon(run && !gone ? favOf(run.status, run.conclusion) : "default");
   const done = run?.status === "completed";
   // The artifact list covers every attempt of the run: show and read only the current attempt's.
   const artifacts = q.data ? q.data.artifacts.filter((a) => ofAttempt(a, q.data.run.run_started_at)) : [];
@@ -88,7 +93,7 @@ export function RunCard() {
 
   if (q.isPending) return <Page wide><div className="text-fg-muted">{q.failureCount ? "Creating run… waiting for GitHub to list it" : "Loading…"}</div></Page>;
   // A transient refresh failure keeps the card on the last data (Freshness marks it stale); a lasting one (404/403…) replaces it.
-  if (!q.data || !run || (q.isError && !transient(q.error))) return <Page wide><Alert><ErrorText error={q.error} /></Alert></Page>;
+  if (!q.data || !run || gone) return <Page wide><Alert><ErrorText error={q.error} /></Alert></Page>;
   const ci = ciSha(run);
 
   return (

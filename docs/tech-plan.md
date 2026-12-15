@@ -61,6 +61,8 @@ Agent (MCP client) ───────────────►├─ /mcp  
     lib/
       yaml/                  # parse.ts patch.ts graph.ts validate.ts cycles.ts
       poll.ts                # intervals, backoff
+      favicon.ts             # run status → tab icon
+    assets/favicon/          # tab icons (Tomator, run states), apart from screen illustrations
     components/ui/           # shadcn
   worker/
     index.ts                 # Hono app, assets fallback

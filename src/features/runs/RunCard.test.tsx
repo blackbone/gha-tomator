@@ -1,14 +1,20 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { ApiError } from "@/api/client";
 import { runKeys, type Artifact, type Run, type RunDetail, type Status } from "@/api/types";
 import { RunCard } from "./RunCard";
 
-const m = vi.hoisted(() => ({ api: vi.fn() }));
+const m = vi.hoisted(() => ({ api: vi.fn(), every: vi.fn(), fast: false }));
 vi.mock("@/api/client", async (orig) => ({ ...(await orig<object>()), api: m.api }));
+// `fast`: poll every ms/1000 instead of ms, so interval polling runs within a test.
+vi.mock("@/lib/poll", async (orig) => {
+  const o = await orig<typeof import("@/lib/poll")>();
+  m.every.mockImplementation((ms: number) => (m.fast ? () => ms / 1000 : o.every(ms)));
+  return { ...o, every: m.every };
+});
 vi.mock("@/components/Layout", () => ({ Page: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 
 const DETAIL = "/api/r/o/r/runs/1", RESULT = `${DETAIL}/result`;
@@ -26,6 +32,7 @@ const detail = (status: Status, attempt: number, uploaded: number[] = status ===
 let details: (RunDetail | Error)[];
 let results: Record<number, string>;
 let qc: QueryClient;
+let router: ReturnType<typeof createMemoryRouter>;
 
 function show() {
   m.api.mockImplementation(async (path: string) => {
@@ -40,7 +47,8 @@ function show() {
     return next;
   });
   qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
-  render(<QueryClientProvider client={qc}><RouterProvider router={createMemoryRouter([{ path: "/:owner/:repo/runs/:id", element: <RunCard /> }], { initialEntries: ["/o/r/runs/1"] })} /></QueryClientProvider>);
+  router = createMemoryRouter([{ path: "/:owner/:repo/runs/:id", element: <RunCard /> }, { path: "/", element: <p>home</p> }], { initialEntries: ["/o/r/runs/1"] });
+  render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
 }
 const refresh = () => act(() => qc.invalidateQueries({ queryKey: runKeys.detail("o", "r", "1") }));
 const resultCalls = () => m.api.mock.calls.filter(([p]) => p.startsWith(RESULT)).length;
@@ -51,7 +59,12 @@ const slow = { timeout: 3000 };
 beforeEach(() => {
   m.api.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  m.fast = false;
+  hide(false);
+});
 
 describe("RunCard", () => {
   it("polls the run in patch mode under the repo/run key", async () => {
@@ -176,5 +189,88 @@ describe("RunCard", () => {
     });
     await screen.findByText(/Forbidden/);
     expect(resultCalls()).toBe(1);
+  });
+});
+
+const icon = () => document.querySelector("link[rel~='icon']")?.getAttribute("href") ?? "";
+const icons = import.meta.glob<string>("/src/assets/favicon/*.svg", { query: "?url", import: "default", eager: true });
+const url = (name: string) => icons[`/src/assets/favicon/${name}.svg`];
+const iconIs = (name: string) => waitFor(() => expect(icon()).toBe(url(name)));
+const ended = (conclusion: string): RunDetail => ({ ...detail("completed", 1, []), run: { ...run("completed", 1), conclusion } });
+const detailCalls = () => m.api.mock.calls.filter(([p]) => p === DETAIL).length;
+function hide(hidden: boolean) {
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
+  focusManager.setFocused(hidden ? false : undefined);
+}
+const wait = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+
+describe("RunCard favicon", () => {
+  it("follows the run: clock, spinner, check; cross for failure and timeout; Tomator for other conclusions", async () => {
+    details = [detail("queued", 1)];
+    show();
+    await iconIs("queued");
+    for (const [d, name] of [[detail("waiting", 1), "queued"], [detail("in_progress", 1), "running-spin"], [detail("completed", 1, []), "success"], [ended("failure"), "failure"], [ended("timed_out"), "failure"], [ended("cancelled"), "tomator"], [ended("skipped"), "tomator"]] as const) {
+      details = [d];
+      await refresh();
+      await iconIs(name);
+    }
+  });
+
+  it("keeps a static running symbol when motion is reduced", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+    details = [detail("in_progress", 1)];
+    show();
+    await iconIs("running");
+  });
+
+  it("keeps the icon on a transient error and resets it when the run becomes unavailable", async () => {
+    details = [detail("in_progress", 1)];
+    show();
+    await iconIs("running-spin");
+    details = [new ApiError(502, { message: "bad gateway" })];
+    await refresh();
+    await screen.findByText(/stale/);
+    expect(icon()).toBe(url("running-spin"));
+    details = [new ApiError(404, { message: "Not Found" })];
+    await refresh();
+    await iconIs("tomator");
+  });
+
+  it("resets while a different run loads and on navigation away", async () => {
+    details = [detail("completed", 1, [])];
+    show();
+    await iconIs("success");
+    const base = m.api.getMockImplementation()!;
+    m.api.mockImplementation((path: string, init?: unknown) => (path.endsWith("/runs/2") ? new Promise(() => {}) : base(path, init)));
+    await act(() => router.navigate("/o/r/runs/2"));
+    await screen.findByText("Loading…");
+    expect(icon()).toBe(url("tomator"));
+    await act(() => router.navigate("/o/r/runs/1"));
+    await iconIs("success");
+    await act(() => router.navigate("/"));
+    await screen.findByText("home");
+    expect(icon()).toBe(url("tomator"));
+  });
+
+  it("polls every 7 s visible and 30 s hidden, through the one detail query, which also updates a background tab", async () => {
+    m.fast = true;
+    details = [detail("queued", 1)];
+    show();
+    await iconIs("queued");
+    await waitFor(() => expect(m.every).toHaveBeenLastCalledWith(7000));
+
+    hide(true);
+    details = [detail("in_progress", 1)];
+    await iconIs("running-spin");
+    await waitFor(() => expect(m.every).toHaveBeenLastCalledWith(30000));
+    details = [detail("completed", 1, [])];
+    await iconIs("success");
+    expect(qc.getQueryCache().getAll().filter((q) => q.queryKey[0] === runKeys.detail("o", "r", "1")[0] && q.getObserversCount())).toHaveLength(1);
+
+    // Stops after completion.
+    const n = detailCalls();
+    await wait(100);
+    expect(detailCalls()).toBe(n);
   });
 });
