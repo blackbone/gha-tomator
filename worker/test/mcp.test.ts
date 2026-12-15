@@ -53,19 +53,11 @@ describe("MCP OAuth", () => {
     expect(as.agent_auth).toEqual({ skill: `${ORIGIN}/auth.md`, register_uri: `${ORIGIN}/oauth/register`, identity_types_supported: ["github"], github: { credential_types_supported: ["access_token", "refresh_token"] } });
   });
 
-  it.each([[undefined], ["mcp"]])("grants mcp for scope %s with the same access", async (scope) => {
+  it.each([[undefined], ["mcp"], ["mcp offline_access"]])("grants mcp for scope %s with the same access", async (scope) => {
     const { res, t } = await tokens(scope);
     expect(res.status).toBe(200);
     expect(t.scope).toBe("mcp");
     expect(await unseal(testEnv, t.access_token, "mat")).toMatchObject({ tok: "ghu_a1", uid: 7, login: "octo" });
-  });
-
-  it("rejects an unknown scope back to the client", async () => {
-    const { client_id } = await (await register()).json<{ client_id: string }>();
-    const r = await call(`/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id, redirect_uri: CLIENT_CB, state: "cs", scope: "mcp repo", code_challenge: "x".repeat(43), code_challenge_method: "S256" })}`);
-    const back = new URL(r.headers.get("location")!);
-    expect(back.searchParams.get("error")).toBe("invalid_scope");
-    expect(back.searchParams.get("state")).toBe("cs");
   });
 
   it.each([[["javascript:alert(1)"]], [["http://evil.example/cb"]], [[]], ["x"]])("rejects redirect uris %j", async (ru) => {

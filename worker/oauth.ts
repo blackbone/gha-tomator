@@ -157,7 +157,6 @@ export const oauth = new Hono<HonoEnv>()
     if (!cl || !q.redirect_uri || !redirectMatches(cl.ru, q.redirect_uri)) return page(c, "<h1>Unknown client</h1><p>The client id or redirect URI is not valid. Register the client again.</p>", 400);
     const fail = (error: string, d: string) => c.redirect(withQuery(q.redirect_uri!, { error, error_description: d, state: q.state }));
     if (q.response_type !== "code") return fail("unsupported_response_type", "code only");
-    if (q.scope?.split(" ").some((x) => x && x !== SCOPE)) return fail("invalid_scope", `only "${SCOPE}"`);
     if (q.code_challenge_method !== "S256" || !/^[\w-]{43,128}$/.test(q.code_challenge ?? "")) return fail("invalid_request", "PKCE S256 required");
     const req = await seal(c.env, { cid: q.client_id!, ru: q.redirect_uri, st: q.state, cc: q.code_challenge!, n: cl.n, exp: now() + 600 }, AAD.req);
     const host = new URL(q.redirect_uri).host || new URL(q.redirect_uri).protocol;
