@@ -12,6 +12,7 @@ import { oauth, wellKnown } from "./oauth";
 import { skills } from "./skills";
 import { mcp, serverCard } from "./mcp";
 import { cors } from "hono/cors";
+import { apiCatalog, discovery } from "./discovery";
 
 const api = new Hono<HonoEnv>()
   .use(async (c, next) => {
@@ -40,9 +41,12 @@ const app: Hono<HonoEnv> = new Hono<HonoEnv>()
     c.header("Referrer-Policy", "same-origin");
   })
   .route("/auth", auth)
+  // Public discovery GETs answer before the session middleware in `api`.
+  .route("/api", discovery)
   .route("/api", api)
   .route("/.well-known", wellKnown)
   .route("/.well-known/agent-skills", skills)
+  .get("/.well-known/api-catalog", apiCatalog)
   .get("/.well-known/mcp/server-card.json", serverCard)
   .route("/oauth", oauth)
   .use("/mcp", cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type", "Mcp-Protocol-Version", "Mcp-Session-Id"], exposeHeaders: ["WWW-Authenticate", "Mcp-Session-Id"] }))
