@@ -9,7 +9,10 @@ type Installations = { installations: Installation[]; sso_partial?: string[] };
 
 export const access = (p?: Perms) => (!p ? "—" : p.admin ? "admin" : p.maintain ? "maintain" : p.push ? "write" : p.triage ? "triage" : "read");
 
-const nextPage = (last: RepoPage, pages: RepoPage[]) => (pages.reduce((n, p) => n + p.repos.length, 0) < last.total ? pages.length + 1 : undefined);
+/** Repos already loaded across pages. */
+export const loaded = (pages: readonly RepoPage[]) => pages.reduce((n, p) => n + p.repos.length, 0);
+
+const nextPage = (last: RepoPage, pages: RepoPage[]) => (loaded(pages) < last.total ? pages.length + 1 : undefined);
 
 /** One installation's repos, 100 per page. Shared by the picker group and the WebMCP tools. */
 export const instRepos = (id: number) =>
@@ -24,10 +27,12 @@ export const instRepos = (id: number) =>
 /** Loaded pages in display order. */
 export const loadedRepos = (data?: InfiniteData<RepoPage>) => orderRepos(data?.pages.flatMap((p) => p.repos) ?? []);
 
-/** The picker's search rule: case-insensitive substring of `owner/name`. */
+/** The picker's search rule: case-insensitive substring of `owner/name`; `filter` is already lowercased. */
+export const matches = (r: RepoItem, filter: string) => r.full_name.toLowerCase().includes(filter);
+
 export const matching = (repos: readonly RepoItem[], filter: string) => {
   const f = filter.toLowerCase();
-  return repos.filter((r) => r.full_name.toLowerCase().includes(f));
+  return repos.filter((r) => matches(r, f));
 };
 
 export const PREVIEW = 5;

@@ -88,6 +88,7 @@ describe("Install", () => {
     const install = within(panel).getByRole("link");
     expect(install.getAttribute("href")).toBe("https://github.com/apps/gha-tomator/installations/new");
     expect(install.querySelector("svg")).toBeTruthy();
-    expect(within(panel).getByRole("button", { name: "Check again" })).toBeTruthy();
+    // the first installations fetch shows "Checking…" until it settles
+    expect(await within(panel).findByRole("button", { name: "Check again" })).toBeTruthy();
   });
 });

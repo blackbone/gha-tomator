@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { QueryState } from "@tanstack/react-query";
 import type { RepoItem } from "@/api/types";
-import { loaded, matches, noMatches, type ReposData } from "./search";
-import type { RepoPage } from "./tools";
+import { noMatches, type ReposData } from "./search";
+import { loaded, matches, type RepoPage } from "./tools";
 
 const repo = (full_name: string) => ({ full_name }) as RepoItem;
 const state = (pages: RepoPage[], status: QueryState["status"] = "success") =>

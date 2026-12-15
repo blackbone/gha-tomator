@@ -1,14 +1,7 @@
 import type { InfiniteData, QueryState } from "@tanstack/react-query";
-import type { RepoItem } from "@/api/types";
-import type { RepoPage } from "./tools";
+import { loaded, matches, type RepoPage } from "./tools";
 
 export type ReposData = InfiniteData<RepoPage, number>;
-
-/** Repos already loaded across pages. */
-export const loaded = (pages: readonly RepoPage[]) => pages.reduce((n, p) => n + p.repos.length, 0);
-
-/** Case-insensitive substring match on `owner/name`; `filter` is already trimmed and lowercased. */
-export const matches = (r: RepoItem, filter: string) => r.full_name.toLowerCase().includes(filter);
 
 /**
  * Spec §6.0 p.4: a nonblank search found nothing, and that answer is final. Every installation's list
