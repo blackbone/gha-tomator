@@ -8,9 +8,9 @@ Complements [spec.md](spec.md). Full scope, no MVP split. Plan only: no code, no
 Browser ── same origin ──► Cloudflare Worker (single deploy)
   React SPA (static assets)       ├─ /assets, /*  → SPA (index.html fallback)
   TanStack Query (in-memory cache)├─ /auth/*      → sign-in, callback, sign-out
-                                  ├─ /api/*       → Hono, typed routes → api.github.com
+                                  ├─ /api/*       → API metadata, health and authenticated GitHub routes
 Agent (MCP client) ───────────────►├─ /mcp         → MCP JSON-RPC → /api/* in-process (Bearer)
-                                  └─ /oauth/*, /.well-known/* → OAuth for MCP clients
+                                  └─ /oauth/*, /.well-known/* → MCP OAuth, API catalog and public search
 ```
 
 - One domain, one Worker: Static Assets + Hono API. No SSR, no microservices.
@@ -78,6 +78,20 @@ Agent (MCP client) ───────────────►├─ /mcp  
 
 ## 4. API (same-origin, `/api`)
 
+### Public API discovery
+
+The Worker handles `GET /.well-known/api-catalog` before the asset fallback. Return 200 with `Content-Type: application/linkset+json` and a [JSON linkset](https://www.rfc-editor.org/rfc/rfc9264#section-4.2). The `linkset` array has one object per `anchor` (`/api` and `/mcp`). Use the request origin to make every `anchor` and `href` absolute. Each relation is an array of objects with `href` and `type`.
+
+| Relation | Public GET | Media type | Content |
+|---|---|---|---|
+| `service-desc` | `/api/openapi.json` | `application/json` | OpenAPI document covering the HTTP API, `POST /mcp` and their authentication requirements |
+| `service-doc` | `/api/docs` | `text/html` | How to authenticate and call each API |
+| `status` | `/api/health` | `application/json` | Worker liveness, `{"status":"ok"}` |
+
+Serve these read-only resources without a session or calls to GitHub. Keep the existing OAuth metadata routes and all session checks on the GitHub routes.
+
+### Authenticated GitHub routes
+
 All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:owner/:repo` checked for format. Access is checked by GitHub.
 
 | Method and path | GitHub | Note |
@@ -126,7 +140,7 @@ Run cache (keys in `src/api/types.ts`, `runKeys`):
 ### 5.3 Protection
 
 - CSRF: mutations (`POST`) require `Origin` to match our own origin and the header `X-Requested-With: gha-tomator`. `SameSite=Lax` + mandatory JSON (`Content-Type: application/json`) force a preflight on cross-origin attempts.
-- Rate limit: Workers Rate Limiting binding. By `uid` for `/api/*`, by IP for `/auth/*`. A separate hard limit for `dispatch` and `publish`.
+- Rate limit: Workers Rate Limiting binding. By `uid` for authenticated `/api/*`, by IP for `/auth/*`. A separate hard limit for `dispatch` and `publish`.
 - No arbitrary proxy: only the routes in §4; GitHub URLs are built on the server.
 - No shared cache: `Cache-Control: private, no-store`, no Cache API.
 - CSP: `default-src 'self'`, images from `avatars.githubusercontent.com`.
@@ -145,6 +159,12 @@ Endpoints (CORS `*` on metadata, register and token):
   - access token = seal(`Session`, aad `mat`), refresh token = seal(`{rt, rexp, uid, login, cid}`, aad `mrt`).
 - `/api/*` accepts `Authorization: Bearer <access token>` as an alternative to the cookie. CSRF checks are skipped for bearer requests (a browser never attaches it on its own). 401 on `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="…"`.
 - `POST /mcp`: JSON-RPC (`initialize`, `ping`, `tools/list`, `tools/call`; notifications → 202). Each tool is a call into the `/api` Hono app in-process with the same bearer, so validation, rate limits and error mapping are shared with the UI. GitHub errors come back as tool results with `isError: true`.
+
+### 5.5 Search for Agents
+
+Handle `GET /.well-known/search` before the asset fallback. Search the public page text bundled with the Worker, without reading sessions or calling GitHub. Rank passages by matching terms in titles and text. Return `text/markdown; charset=utf-8` with an `Accept-Query` header on success, including empty results. Start the Markdown content after front matter with `# Search results for: "<query>"`. Render the query as escaped single-line text. Use absolute source links. Invalid queries get a Markdown error, never the SPA fallback.
+
+Use the same four values in HTML `<head>` meta tags named `agent:instructions`, `agent:endpoint`, `agent:method`, `agent:documentation` and under `agent:` in Markdown front matter, including the Markdown homepage and results. Explain how to search by keyword or question and read the Markdown results. Use `https://<host>/.well-known/search?q={query}` with the literal placeholder, `GET` and [Cloudflare’s Search for Agents documentation](https://developers.cloudflare.com/ai-search/how-to/search-for-agents/). Preserve normal HTML navigation and vary negotiated page responses by `Accept`.
 
 ## 6. GitHub App permission matrix
 

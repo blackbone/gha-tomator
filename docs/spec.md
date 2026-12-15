@@ -213,6 +213,16 @@ The UI hides or disables buttons based on the repo `permissions` from the API, w
 - Limits of the stateless design: an authorization code can't be strictly single-use (TTL 60 s + PKCE); our tokens can't be revoked one by one (revoke on GitHub or rotate `SESSION_KEY`); two concurrent refreshes with one refresh token: the second fails, the agent signs in again.
 - Tools: `list_repos`, `list_workflows`, `list_runs`, `get_run` (jobs, steps, artifacts, `result.json`), `get_job_log` (tail), `get_file`, `get_ci_tree`, `dispatch`, `publish`. Same rules and checks as the UI (§5.3, §7).
 
+### 5.5 API discovery
+
+Before signing in, clients can discover the panel API and MCP server at `/.well-known/api-catalog` ([RFC 9727](https://www.rfc-editor.org/rfc/rfc9727#appendix-A.1)). Each entry links to an OpenAPI description, human-readable documentation and a health check. Discovery exposes no user or repository data. Existing operations still require authentication.
+
+### 5.6 Search for Agents
+
+Agents can search the public site without signing in or crawling it. `GET /.well-known/search?q={query}` returns matching passages with links to their public pages, most relevant first. A search with no matches says so. A missing or blank query returns 400 with instructions for using `q`. Signing in gives the same results. Searches never include account data, repository contents, runs, logs or credentials.
+
+HTML pages advertise search in the head. Markdown pages carry the same instructions, endpoint, method and documentation in YAML front matter.
+
 ## 6. Sections and UI flows
 
 General: dark theme by default, light theme toggle. Dense tables, monospace SHAs, color for statuses and the Tomator mascot. Run list, run card and dispatch work on a phone. The editor is optimized for desktop.
@@ -399,6 +409,8 @@ If a value is defined via alias/anchor/merge key, or in a flow style that can't 
 | A13 | Editing triggers or inputs changes only the `on:` value in the diff; adding a step changes only `steps:` of that job. Comments in those values survive the edit. |
 | A14 | Publishing `ci` keeps unpublished entry branch edits, and the reverse. A stale entry branch is rejected like a stale `ci`. |
 | A15 | The server refuses a write to any branch other than `ci`, the default branch and `release`, and `ci-graph.json` outside `ci`. |
+| A16 | Signed out, fetch the catalog and follow all three links for each API. Each GET returns 200 with the advertised content. `GET /api/me` and `POST /mcp` still return 401 without credentials. |
+| A17 | Search for `manual builds` and get a 200 Markdown response with a matching homepage excerpt and link. An unrelated query returns no matches. Verify the search marker and matching discovery fields in HTML and Markdown without executing JavaScript. |
 
 Pre-implementation checks (on a test repo):
 
@@ -449,3 +461,7 @@ Open:
 ## Assumptions
 
 Tomator illustrations use the existing GitHub App artwork. Only the open run card continues refreshing in the background. Browser throttling can delay the favicon update.
+
+Both APIs run on the same Worker and share a health check. It reports whether the Worker can respond, without contacting GitHub.
+
+Site search covers the public text of the sign-in page and public documentation as it is published. OAuth transactions and signed-in views are excluded.
