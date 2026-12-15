@@ -96,15 +96,23 @@ export const resourceMetadataUrl = (c: Context) => `${origin(c)}/.well-known/oau
 
 export const wellKnown = new Hono<HonoEnv>()
   .use(cors())
-  .get("/oauth-protected-resource/*", (c) => c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [origin(c)], bearer_methods_supported: ["header"], resource_name: "gha-tomator" }))
-  .get("/oauth-protected-resource", (c) => c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [origin(c)], bearer_methods_supported: ["header"], resource_name: "gha-tomator" }))
+  .on("GET", ["/oauth-protected-resource", "/oauth-protected-resource/*"], (c) =>
+    c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [origin(c)], scopes_supported: [], bearer_methods_supported: ["header"], resource_name: "gha-tomator" }),
+  )
   .get("/oauth-authorization-server", (c) => {
     const o = origin(c);
+    const registration = `${o}/oauth/register`;
     return c.json({
       issuer: o,
       authorization_endpoint: `${o}/oauth/authorize`,
       token_endpoint: `${o}/oauth/token`,
-      registration_endpoint: `${o}/oauth/register`,
+      registration_endpoint: registration,
+      agent_auth: {
+        skill: `${o}/auth.md`,
+        register_uri: registration,
+        identity_types_supported: ["github"],
+        github: { credential_types_supported: ["access_token", "refresh_token"] },
+      },
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
