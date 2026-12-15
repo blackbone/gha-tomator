@@ -30,7 +30,10 @@ export function Layout() {
   return (
     <div className="min-h-screen flex flex-col">
       <header className="flex flex-wrap items-center gap-4 px-4 sm:px-6 py-2.5 border-b border-border-soft bg-bg-inset">
-        <Link to="/" className="text-[15px] font-semibold text-fg hover:no-underline">gha-tomator</Link>
+        <Link to="/" aria-label="gha-tomator" className="flex items-center gap-2 text-[15px] font-semibold text-fg hover:no-underline">
+          <img src="/tomator/tomator.webp" alt="" width={28} height={28} className="w-7 h-7 shrink-0" />
+          <span aria-hidden="true" className="hidden sm:inline">gha-tomator</span>
+        </Link>
         {owner && repo && (
           <>
             <Link to="/" className="flex items-center gap-2 bg-panel border border-border text-fg rounded-md px-2.5 py-1.5 hover:no-underline">

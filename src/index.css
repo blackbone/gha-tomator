@@ -44,4 +44,9 @@ table.dense { border-collapse: collapse; width: 100%; }
 table.dense td, table.dense th { padding: 8px 12px; border-bottom: 1px solid var(--border-soft); text-align: left; white-space: nowrap; }
 table.dense th { font-weight: 500; color: var(--fg-muted); font-size: 12px; }
 table.dense tr:last-child td { border-bottom: 0; }
+/* The one animation the app keeps (spec §6.0); static when motion is reduced. Outranks the `*` reset above by specificity. */
+.tomator-blink { animation: tomator-blink 1.2s ease-in-out infinite; animation-duration: 1.2s !important; }
+@media (prefers-reduced-motion: reduce) { .tomator-blink { animation: none !important; } }
 }
+
+@keyframes tomator-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }

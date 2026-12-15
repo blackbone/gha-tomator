@@ -22,7 +22,9 @@ export function SignIn({ expired }: { expired?: boolean }) {
   const error = expired ? null : signInErrorText(new URLSearchParams(location.search).get("error"));
   return (
     <div className="min-h-screen grid place-items-center p-6">
-      <div className="w-full max-w-sm border border-border rounded-xl bg-panel p-8 flex flex-col gap-5 text-center">
+      {/* The 88 px mark straddles the card's top edge, above the title, in every sign-in state (spec §6.0). */}
+      <div className="relative mt-11 w-full max-w-sm border border-border rounded-xl bg-panel px-8 pb-8 pt-14 flex flex-col gap-5 text-center">
+        <img src="/tomator/tomator.webp" alt="" width={88} height={88} className="absolute -top-11 left-1/2 -translate-x-1/2 w-22 h-22" />
         {error ? (
           <div role="alert" className="flex flex-col gap-3">
             <h1 className="text-xl font-semibold m-0">Sign-in didn't complete</h1>
@@ -45,6 +47,16 @@ export function SignIn({ expired }: { expired?: boolean }) {
   );
 }
 
+/** Initial session check: a blinking Tomator (static with reduced motion) announced as "Loading…". */
+export function SessionCheck() {
+  return (
+    <div role="status" className="min-h-screen grid place-items-center p-6">
+      <img src="/tomator/tomator.webp" alt="" width={88} height={88} className="tomator-blink w-22 h-22" />
+      <span className="sr-only">Loading…</span>
+    </div>
+  );
+}
+
 /** Gate: renders children only when signed in. 401 anywhere → sign-in screen. */
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const me = useMe();
@@ -59,7 +71,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     window.addEventListener("gk:unauth", on);
     return () => window.removeEventListener("gk:unauth", on);
   }, [qc]);
-  if (me.isPending && !expired) return <div className="p-6 text-fg-muted">Loading…</div>;
+  if (me.isPending && !expired) return <SessionCheck />;
   if (expired || (me.error instanceof ApiError && me.error.status === 401) || !me.data) return <SignIn expired={expired} />;
   return <>{children}</>;
 }
