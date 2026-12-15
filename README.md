@@ -1,82 +1,159 @@
-# gha-tomator
+<h1 align="center">
+  <img src="branding/gha-tomator-github-app.png" width="112" height="112" alt=""><br>
+  gha-tomator
+</h1>
 
-A stateless web panel for GitHub Actions: runs per workflow with a `workflow_dispatch` form and run cards, plus a CI editor that shows jobs across workflow files as a graph and publishes changes to the `ci` branch as a commit or a PR. GitHub stores everything; the panel (a React SPA served by a Cloudflare Worker) acts only with the signed-in user's GitHub App user token. Spec: [docs/spec.md](docs/spec.md), technical plan: [docs/tech-plan.md](docs/tech-plan.md), UI mockups: [docs/ui/](docs/ui/README.md).
+<p align="center">
+  Run GitHub Actions, inspect failures, and edit workflows as a graph.
+</p>
 
-## Projects we looked at
+<p align="center">
+  <a href="https://github.com/apps/gha-tomator/installations/new"><img src="branding/readme/install.svg" alt="Install on GitHub" height="44"></a>
+  &nbsp;
+  <a href="https://gha-tomator.uprt.dev/"><img src="branding/readme/open.svg" alt="Open panel" height="44"></a>
+</p>
 
-- [workflow-editor.com](https://workflow-editor.com/) ([repo](https://github.com/timoa/workflow-editor)): React Flow canvas, jobs as nodes, `needs` as arrows. Reference for the graph editor; its YAML serializer is not used (drops `strategy`/`concurrency` on `uses` jobs).
-- [FlowForge](https://github.com/cybertron288/flowforge): visual GitHub Actions editor. Source of the idea to query Marketplace's own JSON (`github.com/marketplace?type=actions` with `Accept: application/json`) for action search.
-- [ecosyste.ms](https://packages.ecosyste.ms/) (GitHub Actions registry): evaluated for action search, rejected (no text search in the API).
-- [Repo Fleet](https://repofleet.ai/features): repo/branch picker, stale-file protection, commit or PR.
-- [GitHub "Run workflow"](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow): branch picker and `workflow_dispatch` input form.
+<p align="center">
+  <a href="#quick-start">Quick&nbsp;start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#mcp">MCP</a> ·
+  <a href="#local-development">Local&nbsp;development</a> ·
+  <a href="#deployment">Deployment</a> ·
+  <a href="#security">Security</a>
+</p>
+
+![CI editor showing preview.yml on main calling release.yml on ci, with the unit test job selected](branding/readme/editor.png)
+
+## Quick start
+
+1. [Install the GitHub App](https://github.com/apps/gha-tomator/installations/new) on your account or organization. Choose the repositories you want to use.
+2. [Open the panel](https://gha-tomator.uprt.dev/), sign in with GitHub, and select a repository.
+3. In **Actions**, select a workflow to see its runs. If it supports `workflow_dispatch`, choose **Run workflow**, pick a branch, and fill in the inputs.
+
+**Using an organization?** If you need approval, request installation and ask an owner to review it under **Settings → GitHub Apps → Pending requests**. If the organization uses SAML SSO, authorize your GitHub session for it before opening the repository.
+
+## Features
+
+| In the panel | What you can do |
+| --- | --- |
+| **Actions** | Filter runs by workflow, branch, event, status, or commit SHA. Start a manual run and jump straight to it. |
+| **Run details** | Find the failed job, open its logs on GitHub, and download artifacts from the run. |
+| **CI editor** | Draw dependencies between jobs, edit steps and inputs, and switch between the graph and YAML. |
+| **Publish** | Review the diff for each branch, then commit directly or open a pull request. |
+
+The editor keeps reusable workflows on a separate `ci` branch. In the example above, `preview.yml` on `main` calls `release.yml@ci`. The build runs first, then three checks run in parallel. Deployment waits for all three.
+
+If your repository has no `ci` branch, the editor offers to create one. You can browse and run workflows in **Actions** without creating it.
+
+## MCP
+
+To use gha-tomator from an agent, add this remote MCP server to a client that supports OAuth and dynamic client registration.
+
+```text
+https://gha-tomator.uprt.dev/mcp
+```
+
+Sign in with GitHub when prompted. Try asking _“Which job failed in the latest run on main, and what did its log say?”_ The server can also start runs and publish workflow changes with your GitHub permissions.
 
 ## Local development
 
+The React app and Cloudflare Worker run together under Vite. You need Node.js, pnpm, and a separate [development GitHub App](#github-app).
+
 ```sh
-pnpm i
+pnpm install
 cp .dev.vars.example .dev.vars
-openssl rand -base64 32   # paste as SESSION_KEY in .dev.vars
-pnpm dev                  # http://localhost:5173
-pnpm test
-pnpm exec playwright install chromium   # once
-pnpm e2e                  # builds, serves on :4173, runs e2e/; BASE_URL=<url> pnpm e2e targets a deployed Worker
+openssl rand -base64 32
 ```
 
-CI (`.github/workflows/ci.yml`) runs the suite against the commit's own build; that run is the required result. It then runs it again against the repository variable `PREVIEW_URL` (`https://githubkins-preview.<your-subdomain>.workers.dev`), only when the preview's `/version.txt` (written by Workers Builds from `WORKERS_CI_COMMIT_SHA`) shows the PR head, or the pushed commit; otherwise it skips that run with a notice.
+Paste the generated value into `SESSION_KEY` in `.dev.vars`. Fill in `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_APP_SLUG` from your development App. This file is gitignored and overrides `wrangler.jsonc` locally.
 
-Fill `.dev.vars` with the client ID and client secret of your **dev** GitHub App (see below), and set `GITHUB_APP_SLUG` to its slug. `.dev.vars` is gitignored and overrides `vars` from `wrangler.jsonc`.
+Run `pnpm dev` and open [localhost:5173](http://localhost:5173).
 
-## GitHub App
+### GitHub App
 
-Create one App per environment: dev (`http://localhost:5173`), preview and production. In GitHub: Settings → Developer settings → GitHub Apps → New GitHub App.
+[Create a GitHub App](https://github.com/settings/apps/new) for each environment you run. Use `http://localhost:5173` as the local origin.
 
-- **Public**: "Any account" can install it.
-- **Callback URL**: `<origin>/auth/callback`, e.g. `http://localhost:5173/auth/callback`.
-- **Expire user authorization tokens**: on.
-- **Request user authorization (OAuth) during installation**: on.
-- **Webhook**: off (uncheck "Active").
-- **Repository permissions** ([tech-plan §6](docs/tech-plan.md#6-github-app-permission-matrix)): Metadata read, Contents write, Workflows write, Actions write, Pull requests write. No account or organization permissions.
+| Setting | Value |
+| --- | --- |
+| Callback URL | `<origin>/auth/callback`, e.g. `http://localhost:5173/auth/callback` |
+| Expire user authorization tokens | On |
+| Request user authorization (OAuth) during installation | On |
+| Webhook | Off |
+| Repository permissions | **Read** metadata. **Read and write** contents, workflows, actions, and pull requests. |
+| Account and organization permissions | None |
+| Who can install this GitHub App? | Any account for a public installation |
 
-Then copy the Client ID, generate a client secret, and note the App slug (the last part of `https://github.com/apps/<slug>`). Don't generate a private key: the panel doesn't use one.
+Copy the client ID, generate a client secret, and note the slug from `https://github.com/apps/<slug>`. Install your App on a test repository at `https://github.com/apps/<slug>/installations/new`. See the [permission matrix](docs/tech-plan.md#6-github-app-permission-matrix) for how the panel uses each permission.
 
-### Installing
+### Tests
 
-- **Personal account**: open `https://github.com/apps/<slug>/installations/new`, pick your account and the repositories.
-- **Organization**: an org owner installs the App the same way and picks the repositories. A member who isn't an owner can only request the installation; an owner approves it under the org's Settings → GitHub Apps → Pending requests. If the org uses SAML SSO, each user must also authorize their session for that org on GitHub, or its repositories return 403/404.
+```sh
+pnpm test
+pnpm exec playwright install chromium   # once
+pnpm e2e                                # builds and serves on port 4173
+```
 
-Access in the panel = what the user can do in the repository ∩ the App permissions ∩ the repositories selected in the installation.
+To test a deployed Worker instead, set `BASE_URL` to its origin before running `pnpm e2e`.
 
-## Deploy: Cloudflare Workers Builds
+[CI](.github/workflows/ci.yml) requires the suite to pass against the commit's own build. It also tests `PREVIEW_URL` when the preview's `/version.txt` matches the PR head or pushed commit. Workers Builds writes this file from `WORKERS_CI_COMMIT_SHA`. A mismatch skips only the preview run and posts a notice.
 
-Deploys run in Cloudflare, not in this repo's CI. In the Cloudflare dashboard: Workers & Pages → Create → Import a repository, then link this repo.
+## Deployment
 
-| Setting | Production Worker `gha-tomator` | Preview Worker `githubkins-preview` |
-|---|---|---|
-| Branch (Settings → Build → Branch control) | production branch (`main`) | branch you deploy for testing |
-| Builds for non-production branches | **off** | **off** |
-| Build command | `pnpm i --frozen-lockfile && pnpm build` | same |
+In Cloudflare, go to **Workers & Pages → Create → Import a repository** and link this repo. Workers Builds handles deployment separately from GitHub Actions.
+
+| Setting | Production | Preview |
+| --- | --- | --- |
+| Worker | `gha-tomator` | `githubkins-preview` |
+| Branch | `main` | Branch under test |
+| Builds for non-production branches | Off | Off |
+| Build command | `pnpm i --frozen-lockfile && pnpm build` | Same as production |
 | Deploy command | `npx wrangler deploy` | `npx wrangler deploy` |
 | Build variable | — | `CLOUDFLARE_ENV=preview` |
-| GitHub App | production App | preview App |
+| GitHub App | Production App | Preview App |
 
-Turn off "Builds for non-production branches" on both Workers (Cloudflare turns it on by default). If it stays on, the production Worker uploads a preview version for every other branch. That version is built without `CLOUDFLARE_ENV`, runs with the production App and secrets, and its callback URL isn't registered, so sign-in fails. To test a branch, point `githubkins-preview` at it.
+**Turn off builds for non-production branches on both Workers** under **Settings → Build → Branch control**. Otherwise the production Worker can build previews with production credentials and an unregistered callback URL.
 
-`pnpm build` runs `tsc -b && vite build`, so a type error fails the Workers Build too; `@cloudflare/vite-plugin` writes the deployable Worker config to `dist/`, and plain `wrangler deploy` picks it up. The environment is chosen at build time by `CLOUDFLARE_ENV` (it selects `env.preview` in `wrangler.jsonc`), so don't pass `--env` to `wrangler deploy`.
+Use a fixed preview URL so the callback matches the preview App registration. For example, register `https://githubkins-preview.<your-subdomain>.workers.dev/auth/callback` and set the repository variable `PREVIEW_URL` to the same origin. Each additional preview origin requires its own callback URL.
 
-For a manual deployment, run `pnpm run deploy` (or `CLOUDFLARE_ENV=preview pnpm run deploy` for preview). This builds before invoking Wrangler. Each build regenerates `/sitemap.xml` from the client HTML entries and writes its production URL to `/robots.txt`. Use `pnpm run deploy --dry-run` to check the package without publishing.
+### Worker configuration
 
-Preview uses a separate Worker with a fixed URL because a GitHub App only accepts exact callback URLs: register `https://githubkins-preview.<your-subdomain>.workers.dev/auth/callback` in the preview App. Per-branch preview URLs work only if you add each one as a callback URL too.
+- Set `GITHUB_APP_SLUG` in [wrangler.jsonc](wrangler.jsonc) under `vars` and `env.preview.vars`. Deployments overwrite dashboard-only changes.
+- In **Settings → Variables and Secrets**, add `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `SESSION_KEY` for each Worker. Generate a different session key per Worker with `openssl rand -base64 32`.
+- For [Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/), generate a separate Ed25519 key per Worker. Run the following once for production and substitute the preview Worker's name for preview. Running it again rotates the public key.
 
-Per Worker, under Settings → Variables and Secrets:
+```sh
+openssl genpkey -algorithm Ed25519 -outform DER | openssl base64 -A | pnpm exec wrangler secret put WEB_BOT_AUTH_KEY --name gha-tomator
+```
 
-- Secrets: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_KEY` (`openssl rand -base64 32`, a different key per Worker).
-- For [Web Bot Auth](https://developers.cloudflare.com/bots/reference/bot-verification/web-bot-auth/), generate a separate Ed25519 key per Worker. Run `openssl genpkey -algorithm Ed25519 -outform DER | openssl base64 -A | pnpm exec wrangler secret put WEB_BOT_AUTH_KEY --name gha-tomator` once for production. Changing this secret rotates the public key.
-- Plain var `GITHUB_APP_SLUG` lives in `wrangler.jsonc` (`vars` and `env.preview.vars`). Replace the placeholder slugs with your Apps' slugs; values set only in the dashboard are overwritten on the next deploy.
+### Manual deployment
 
-## Secrets
+```sh
+pnpm run deploy --dry-run              # check the package without publishing
+pnpm run deploy                        # production
+CLOUDFLARE_ENV=preview pnpm run deploy  # preview
+```
 
-- The repository stores no tokens. `.dev.vars` is gitignored.
-- A user's GitHub access token lives only in their own encrypted `HttpOnly` cookie, for at most 8 hours. It is never sent to the browser's JS, stored or logged. No refresh token is kept for the browser. Agents connect over MCP at `/mcp` (OAuth with dynamic client registration); their token and GitHub refresh token live only inside the encrypted tokens the agent holds, so the agent refreshes without signing in again.
-- The App client secret exchanges the sign-in code for a token. `SESSION_KEY` encrypts the cookie. Store secrets in Cloudflare or in `.dev.vars` locally.
-- `WEB_BOT_AUTH_KEY` (base64 PKCS#8) signs the public JWKS at `/.well-known/http-message-signatures-directory` and outgoing GitHub Marketplace searches on HTTPS deployments. Without it the directory returns 503 and searches run unsigned. GitHub API calls, OAuth exchanges and downloads never use this key.
-- No personal access token, installation token or App private key is used anywhere.
+The build runs TypeScript checks, bundles with Vite, and writes the Worker configuration to `dist/`. Set `CLOUDFLARE_ENV` at build time and let Wrangler use the generated configuration without `--env`. Each build also regenerates `/sitemap.xml` from the client HTML entries and writes its production URL to `/robots.txt`.
+
+## Security
+
+GitHub stores workflows, runs, logs, and artifacts. The panel has no database or runners. Access is limited to the repositories selected during installation and the permissions **both you and the App** have on each repository.
+
+- **Browser sessions** keep the GitHub access token in an encrypted `HttpOnly` cookie for up to eight hours. Browser JavaScript cannot read it. The Worker keeps no browser refresh token and never logs access tokens.
+- **MCP clients** hold encrypted tokens containing the GitHub credentials needed to refresh a session.
+- **Worker secrets** stay in Cloudflare or in the local `.dev.vars` file. The App client secret exchanges the sign-in code for a token. `SESSION_KEY` encrypts the cookie. The panel requires no personal access token, installation token, or GitHub App private key.
+- **Web Bot Auth** uses `WEB_BOT_AUTH_KEY` (base64 PKCS#8) to sign the public JWKS at `/.well-known/http-message-signatures-directory` and outgoing HTTPS Marketplace searches. Without the key, the directory returns 503 and searches run unsigned. GitHub API calls, OAuth exchanges, and downloads never use this key.
+
+## Documentation
+
+[Product spec](docs/spec.md) · [Technical plan](docs/tech-plan.md) · [UI mockups](docs/ui/README.md)
+
+<details>
+<summary>Projects and references</summary>
+
+- [workflow-editor.com](https://workflow-editor.com/) ([source](https://github.com/timoa/workflow-editor)) inspired the React Flow canvas and `needs` arrows. Its YAML serializer drops `strategy` and `concurrency` on `uses` jobs, so the editor uses its own.
+- [FlowForge](https://github.com/cybertron288/flowforge) inspired the use of GitHub Marketplace JSON for action search. We also evaluated [ecosyste.ms](https://packages.ecosyste.ms/), whose API lacked text search.
+- [Repo Fleet](https://repofleet.ai/features) informed repository and branch selection, stale-file protection, and the choice between a commit and a pull request.
+- [GitHub's Run workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) informed the branch picker and input form.
+
+</details>
