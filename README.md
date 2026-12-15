@@ -63,6 +63,8 @@ Turn off "Builds for non-production branches" on both Workers (Cloudflare turns 
 
 `pnpm build` runs `tsc -b && vite build`, so a type error fails the Workers Build too; `@cloudflare/vite-plugin` writes the deployable Worker config to `dist/`, and plain `wrangler deploy` picks it up. The environment is chosen at build time by `CLOUDFLARE_ENV` (it selects `env.preview` in `wrangler.jsonc`), so don't pass `--env` to `wrangler deploy`.
 
+For a manual deployment, run `pnpm run deploy` (or `CLOUDFLARE_ENV=preview pnpm run deploy` for preview). This builds before invoking Wrangler. Each build regenerates `/sitemap.xml` from the client HTML entries and writes its production URL to `/robots.txt`. Use `pnpm run deploy --dry-run` to check the package without publishing.
+
 Preview uses a separate Worker with a fixed URL because a GitHub App only accepts exact callback URLs: register `https://githubkins-preview.<your-subdomain>.workers.dev/auth/callback` in the preview App. Per-branch preview URLs work only if you add each one as a callback URL too.
 
 Per Worker, under Settings → Variables and Secrets:
