@@ -1,0 +1,20 @@
+name: Smoke
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Deployed instance
+        type: string
+        default: https://gha-tomator.uprt.dev
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    uses: blackbone/githubkins/.github/workflows/smoke.yml@ci
+    with:
+      url: ${{ inputs.url || 'https://gha-tomator.uprt.dev' }}

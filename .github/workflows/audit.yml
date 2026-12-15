@@ -1,0 +1,13 @@
+name: Audit
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    uses: blackbone/githubkins/.github/workflows/audit.yml@ci

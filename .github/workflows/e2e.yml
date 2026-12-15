@@ -1,0 +1,21 @@
+name: E2E
+
+run-name: e2e ${{ inputs.url }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Deployed instance to run Playwright against (preview or prod)
+        type: string
+        required: true
+        default: https://gha-tomator.uprt.dev
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: blackbone/githubkins/.github/workflows/check.yml@ci
+    with:
+      base_url: ${{ inputs.url }}
