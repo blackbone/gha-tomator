@@ -14,6 +14,21 @@ test("robots.txt points to the public XML sitemap", async ({ request }) => {
   expect(xml.match(/<loc>.*?<\/loc>/g)).toEqual(["<loc>https://gha-tomator.uprt.dev/</loc>"]);
 });
 
+test("homepage advertises the API catalog and MCP metadata in both formats", async ({ request }) => {
+  for (const method of ["GET", "HEAD"]) {
+    for (const accept of ["text/html", "text/markdown"]) {
+      const home = await request.fetch("/", { method, headers: { accept } });
+      expect(home.status()).toBe(200);
+      const headers = home.headers();
+      expect(headers["content-type"]?.split(";")[0]).toBe(accept);
+      expect(headers.vary).toMatch(/\baccept\b/i);
+      expect(headers.link).toContain('</.well-known/api-catalog>; rel="api-catalog"');
+      expect(headers.link).toContain('</.well-known/oauth-protected-resource/mcp>; rel="describedby"; anchor="/mcp"');
+      expect(headers.link).toContain('</.well-known/oauth-authorization-server>; rel="service-desc"');
+    }
+  }
+});
+
 test("home shows the sign-in screen", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("gha-tomator", { exact: true })).toBeVisible();

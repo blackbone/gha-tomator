@@ -1,0 +1,2 @@
+/
+  Link: </.well-known/api-catalog>; rel="api-catalog", </.well-known/oauth-protected-resource/mcp>; rel="describedby"; anchor="/mcp"; type="application/json", </.well-known/oauth-authorization-server>; rel="service-desc"; type="application/json"
