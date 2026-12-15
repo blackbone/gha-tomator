@@ -6,13 +6,15 @@ alone grants no access to repositories.
 
 ## Discover the service
 
-Fetch [protected resource metadata](/.well-known/oauth-protected-resource)
-and [authorization server metadata](/.well-known/oauth-authorization-server)
+Fetch [protected resource metadata](/.well-known/oauth-protected-resource/mcp)
+for `/mcp` (the `resource_metadata` URL in its 401 challenge) and
+[authorization server metadata](/.well-known/oauth-authorization-server)
 on this origin. Check that the issuer matches the advertised authorization
 server. Use the endpoints from that document.
 
 The `github` identity in `agent_auth` is specific to gha-tomator. It uses
-OAuth authorization code with S256 PKCE. Omit `scope`. GitHub App installation
+OAuth authorization code with S256 PKCE and the `mcp` scope; omitting `scope`
+grants the same `mcp` access. GitHub App installation
 and user permissions determine which repositories and operations are available.
 
 ## Register and authorize
@@ -27,8 +29,8 @@ and user permissions determine which repositories and operations are available.
 2. Generate a fresh random `state` and PKCE `code_verifier`. Set `code_challenge`
    to the unpadded base64url encoding of the verifier's SHA-256 digest.
    Open `/oauth/authorize` in the user's browser with URL-encoded query parameters
-   `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge`
-   and `code_challenge_method=S256`. Let the user decide whether to allow access.
+   `response_type=code`, `client_id`, `redirect_uri`, `state`, `scope=mcp`,
+   `code_challenge` and `code_challenge_method=S256`. Let the user decide whether to allow access.
 3. Check the returned `state` and stop on a mismatch or an error. Within 60 seconds,
    POST `application/x-www-form-urlencoded` to `/oauth/token` with
    `grant_type=authorization_code`, `code`, `client_id`, the same `redirect_uri`

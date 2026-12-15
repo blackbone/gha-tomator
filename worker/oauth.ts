@@ -21,6 +21,9 @@ type Refresh = { rt: string; rexp?: number; uid: number; login: string; cid: str
 const AAD = { client: "mcid", req: "mreq", code: "mcode", refresh: "mrt" };
 const now = () => Math.floor(Date.now() / 1000);
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** The one scope: the agent grant for MCP and /api, limited by GitHub App and user permissions. */
+const SCOPE = "mcp";
+const SCOPES = [SCOPE];
 
 /** https, loopback http or a native app scheme; never script/data URLs or fragments. */
 export function okRedirect(s: unknown): s is string {
@@ -76,7 +79,7 @@ const oauthErr = (c: Context, error: string, description?: string, status = 400)
 async function issue(c: Context<HonoEnv>, t: { tok: string; exp: number; uid: number; login: string; rt?: string; rexp?: number }, cid: string) {
   const at = await seal(c.env, { tok: t.tok, exp: t.exp, uid: t.uid, login: t.login } satisfies Session, ACCESS_AAD);
   const rt = t.rt ? await seal(c.env, { rt: t.rt, rexp: t.rexp, uid: t.uid, login: t.login, cid } satisfies Refresh, AAD.refresh) : undefined;
-  return c.json({ access_token: at, token_type: "Bearer", expires_in: Math.max(0, t.exp - now() - 60), ...(rt && { refresh_token: rt }) }, 200, { "Cache-Control": "no-store", Pragma: "no-cache" });
+  return c.json({ access_token: at, token_type: "Bearer", expires_in: Math.max(0, t.exp - now() - 60), scope: SCOPE, ...(rt && { refresh_token: rt }) }, 200, { "Cache-Control": "no-store", Pragma: "no-cache" });
 }
 const expiry = (g: GhTokens) => ({ tok: g.tok, exp: now() + g.ttl, rt: g.rt, rexp: g.rttl ? now() + g.rttl : undefined });
 
@@ -94,7 +97,10 @@ export async function mcpCallback(c: Context<HonoEnv>, o: { state: string; verif
 }
 
 const origin = (c: Context) => new URL(c.req.url).origin;
-export const resourceMetadataUrl = (c: Context) => `${origin(c)}/.well-known/oauth-protected-resource`;
+export const resourceMetadataUrl = (c: Context) => `${origin(c)}/.well-known/oauth-protected-resource/mcp`;
+/** RFC 9728 metadata; `resource` is the discovery URL with the well-known prefix removed. */
+const protectedResource = (path: string) => (c: Context) =>
+  c.json({ resource: origin(c) + path, authorization_servers: [origin(c)], scopes_supported: SCOPES, bearer_methods_supported: ["header"], resource_name: "gha-tomator" });
 
 export const wellKnown = new Hono<HonoEnv>()
   .use(cors())
@@ -103,9 +109,8 @@ export const wellKnown = new Hono<HonoEnv>()
     const domain = new URL(c.req.url).hostname.replace(/^www\./, "");
     return c.json({ protocol_version: "0.1", organization: { name: "gha-tomator", domain }, web: {} });
   })
-  .on("GET", ["/oauth-protected-resource", "/oauth-protected-resource/*"], (c) =>
-    c.json({ resource: `${origin(c)}/mcp`, authorization_servers: [origin(c)], scopes_supported: [], bearer_methods_supported: ["header"], resource_name: "gha-tomator" }),
-  )
+  .get("/oauth-protected-resource", protectedResource(""))
+  .get("/oauth-protected-resource/mcp", protectedResource("/mcp"))
   .get("/oauth-authorization-server", (c) => {
     const o = origin(c);
     const registration = `${o}/oauth/register`;
@@ -124,6 +129,7 @@ export const wellKnown = new Hono<HonoEnv>()
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
+      scopes_supported: SCOPES,
     });
   });
 

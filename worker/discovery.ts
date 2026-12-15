@@ -71,7 +71,7 @@ function build() {
     "/mcp": {
       post: op("MCP Streamable HTTP endpoint (JSON-RPC 2.0, JSON responses, stateless)", [], {
         description: "Methods: initialize, ping, tools/list, tools/call. A 401 carries `WWW-Authenticate: Bearer resource_metadata=…`.",
-        security: [{ oauth: [] }],
+        security: [{ oauth: ["mcp"] }],
         requestBody: { required: true, content: { "application/json": { schema: { type: ["object", "array"] } } } },
         responses: { "202": { description: "Notifications only" }, "400": { description: "Parse error" } },
       }),
@@ -81,7 +81,7 @@ function build() {
   return {
     openapi: "3.1.0",
     info: { title: "gha-tomator", version: "1.0.0", description: "GitHub Actions panel API (`/api`) and MCP server (`/mcp`). Every operation acts with the caller's GitHub App user token; GitHub decides access." },
-    security: [{ session: [] }, { oauth: [] }],
+    security: [{ session: [] }, { oauth: ["mcp"] }],
     paths,
     responses: {
       E400: e("Invalid input"),
@@ -113,7 +113,7 @@ function openapi(c: Context) {
         oauth: {
           type: "oauth2",
           description: `MCP authorization (OAuth 2.1, PKCE S256, dynamic client registration at ${o}/oauth/register). Send the access token as \`Authorization: Bearer <token>\`; /api accepts it too.`,
-          flows: { authorizationCode: { authorizationUrl: `${o}/oauth/authorize`, tokenUrl: `${o}/oauth/token`, refreshUrl: `${o}/oauth/token`, scopes: {} } },
+          flows: { authorizationCode: { authorizationUrl: `${o}/oauth/authorize`, tokenUrl: `${o}/oauth/token`, refreshUrl: `${o}/oauth/token`, scopes: { mcp: "Use the MCP server and /api as the signed-in GitHub user, within the GitHub App's permissions" } } },
         },
       },
     },
@@ -142,7 +142,7 @@ export function guideHtml(origin: string) {
 <h2 id="mcp">MCP server: <code>${o}/mcp</code></h2>
 <p>Streamable HTTP, <code>POST</code> JSON-RPC 2.0, JSON responses, stateless. Send <code>Authorization: Bearer &lt;token&gt;</code>; call <code>tools/list</code> for the tools.</p>
 <ol>
-<li>Without a token, <code>POST /mcp</code> returns 401 with <code>WWW-Authenticate: Bearer resource_metadata="${o}/.well-known/oauth-protected-resource"</code>.</li>
+<li>Without a token, <code>POST /mcp</code> returns 401 with <code>WWW-Authenticate: Bearer resource_metadata="${o}/.well-known/oauth-protected-resource/mcp"</code>; read that document for the issuer and the <code>mcp</code> scope.</li>
 <li>Read <a href="${o}/.well-known/oauth-authorization-server">${o}/.well-known/oauth-authorization-server</a>.</li>
 <li>Register a client at <code>POST ${o}/oauth/register</code> with <code>redirect_uris</code>.</li>
 <li>Send the user to <code>${o}/oauth/authorize</code> (code flow, PKCE S256). They approve and sign in with GitHub.</li>

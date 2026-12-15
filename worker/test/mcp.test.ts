@@ -11,11 +11,11 @@ const USER_URL = "GET https://api.github.com/user";
 const form = (o: Record<string, string>) => ({ method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o).toString() });
 const register = async (redirect_uris: unknown = [CLIENT_CB]) => call("/oauth/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_name: "Test <Agent>", redirect_uris }) });
 
-/** Register → consent → GitHub → callback → code. */
-async function signIn() {
+/** Register → consent → GitHub → callback → code; `scope` is sent only when given. */
+async function signIn(scope?: string) {
   const { client_id } = await (await register()).json<{ client_id: string }>();
   const cc = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(VERIFIER)));
-  const consent = await call(`/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id, redirect_uri: CLIENT_CB, state: "cs", code_challenge: cc, code_challenge_method: "S256" })}`);
+  const consent = await call(`/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id, redirect_uri: CLIENT_CB, state: "cs", code_challenge: cc, code_challenge_method: "S256", ...(scope !== undefined && { scope }) })}`);
   const html = await consent.text();
   const req = /name="req" value="([^"]+)"/.exec(html)![1]!;
   const go = await call("/oauth/authorize", { ...form({ req, ok: "1" }), headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: ORIGIN } });
@@ -29,19 +29,35 @@ async function signIn() {
   return { client_id, consent, html, go, gh, cb, back: new URL(cb.headers.get("location")!) };
 }
 
-async function tokens() {
-  const { client_id, back } = await signIn();
+async function tokens(scope?: string) {
+  const { client_id, back } = await signIn(scope);
   const res = await call("/oauth/token", form({ grant_type: "authorization_code", code: back.searchParams.get("code")!, client_id, redirect_uri: CLIENT_CB, code_verifier: VERIFIER }));
-  return { client_id, res, t: await res.json<{ access_token: string; refresh_token: string; expires_in: number }>() };
+  return { client_id, res, t: await res.json<{ access_token: string; refresh_token: string; expires_in: number; scope: string }>() };
 }
 const rpc = (tok: string | null, body: unknown) => call("/mcp", { method: "POST", headers: { "Content-Type": "application/json", ...(tok && { Authorization: `Bearer ${tok}` }) }, body: JSON.stringify(body) });
 
 describe("MCP OAuth", () => {
-  it("serves resource and authorization server metadata", async () => {
-    const pr = await (await call("/.well-known/oauth-protected-resource/mcp")).json<any>();
-    expect(pr).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN] });
+  it.each([
+    ["/.well-known/oauth-protected-resource", ORIGIN],
+    ["/.well-known/oauth-protected-resource/mcp", `${ORIGIN}/mcp`],
+  ])("serves %s unauthenticated for its own resource", async (path, resource) => {
+    const r = await call(path);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toMatch(/^application\/json\b/);
+    expect(await r.json()).toEqual({ resource, authorization_servers: [ORIGIN], scopes_supported: ["mcp"], bearer_methods_supported: ["header"], resource_name: "gha-tomator" });
+  });
+
+  it("serves authorization server metadata with the mcp scope", async () => {
     const as = await (await call("/.well-known/oauth-authorization-server")).json<any>();
-    expect(as).toMatchObject({ issuer: ORIGIN, token_endpoint: `${ORIGIN}/oauth/token`, registration_endpoint: `${ORIGIN}/oauth/register`, code_challenge_methods_supported: ["S256"] });
+    expect(as).toMatchObject({ issuer: ORIGIN, token_endpoint: `${ORIGIN}/oauth/token`, registration_endpoint: `${ORIGIN}/oauth/register`, code_challenge_methods_supported: ["S256"], scopes_supported: ["mcp"] });
+    expect(as.agent_auth).toEqual({ skill: `${ORIGIN}/auth.md`, register_uri: `${ORIGIN}/oauth/register`, identity_types_supported: ["github"], github: { credential_types_supported: ["access_token", "refresh_token"] } });
+  });
+
+  it.each([[undefined], ["mcp"], ["mcp offline_access"]])("grants mcp for scope %s with the same access", async (scope) => {
+    const { res, t } = await tokens(scope);
+    expect(res.status).toBe(200);
+    expect(t.scope).toBe("mcp");
+    expect(await unseal(testEnv, t.access_token, "mat")).toMatchObject({ tok: "ghu_a1", uid: 7, login: "octo" });
   });
 
   it.each([[["javascript:alert(1)"]], [["http://evil.example/cb"]], [[]], ["x"]])("rejects redirect uris %j", async (ru) => {
@@ -106,6 +122,7 @@ describe("MCP OAuth", () => {
     const calls = mockGitHub({ [TOKEN_URL]: () => Response.json({ access_token: "ghu_a2", expires_in: 28800, refresh_token: "ghr_r2", refresh_token_expires_in: 15897600 }) });
     const r = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id }));
     const n = await r.json<any>();
+    expect(n.scope).toBe("mcp");
     expect(await calls[0]!.json()).toMatchObject({ grant_type: "refresh_token", refresh_token: "ghr_r1", client_secret: "test-client-secret" });
     expect(await unseal(testEnv, n.access_token, "mat")).toMatchObject({ tok: "ghu_a2", uid: 7 });
     expect(await unseal(testEnv, n.refresh_token, "mrt")).toMatchObject({ rt: "ghr_r2" });
@@ -135,10 +152,12 @@ describe("/mcp", () => {
     });
   });
 
-  it("asks for auth with resource metadata", async () => {
+  it("asks for auth with the MCP resource metadata", async () => {
     const r = await rpc(null, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
     expect(r.status).toBe(401);
-    expect(r.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource"`);
+    const url = /resource_metadata="([^"]+)"/.exec(r.headers.get("www-authenticate")!)![1]!;
+    expect(url).toBe(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`);
+    expect(await (await call(new URL(url).pathname)).json()).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN], scopes_supported: ["mcp"] });
   });
 
   it("initializes, lists tools and acknowledges notifications", async () => {
