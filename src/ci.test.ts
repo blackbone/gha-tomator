@@ -5,17 +5,16 @@ import pkg from "../package.json";
 import lock from "../pnpm-lock.yaml?raw";
 import { confirmedPreview, versionPlugin } from "../scripts/preview";
 
-type Step = { id?: string; if?: string; "continue-on-error"?: boolean; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
 const wf = parse(ci) as {
   on: Record<string, unknown>;
   permissions: Record<string, string>;
   concurrency: { group: string; "cancel-in-progress": string };
-  jobs: Record<string, { "runs-on": string; steps: Step[] }>;
+  jobs: Record<string, Record<string, unknown>>;
 };
-const steps = Object.values(wf.jobs).flatMap((j) => j.steps);
 
-describe("CI workflow", () => {
-  it("runs on push and pull_request with read-only contents", () => {
+// main keeps only the thin entry point; the steps live in the reusable ci:.github/workflows/check.yml (not in this checkout).
+describe("CI entry workflow", () => {
+  it("runs on push to main and pull_request with read-only contents", () => {
     expect(Object.keys(wf.on).sort()).toEqual(["pull_request", "push"]);
     expect(wf.on.push).toEqual({ branches: ["main"] });
     expect(wf.permissions).toEqual({ contents: "read" });
@@ -26,57 +25,14 @@ describe("CI workflow", () => {
     expect(wf.concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
   });
 
-  it("checks out the triggering SHA-256 commit without persisting the token", () => {
-    const checkout = steps[0]?.run ?? "";
-    expect(checkout).toContain("git init -q --object-format=sha256");
-    expect(checkout).toContain("--depth=50");
-    expect(checkout).toContain('git checkout -q --detach "$GITHUB_SHA" ||');
-    expect(checkout).not.toMatch(/git config|remote add/);
-    expect(steps.some((s) => s.uses?.startsWith("actions/checkout@"))).toBe(false);
+  it("has one job, check, that only calls the reusable check workflow from ci, without secrets or deploy", () => {
+    expect(wf.jobs).toEqual({ check: { uses: "blackbone/githubkins/.github/workflows/check.yml@ci" } });
+    expect(ci).not.toMatch(/secrets|deploy/i);
   });
 
-  it("sets up pnpm from packageManager and Node 24", () => {
+  it("pins pnpm in packageManager to the lockfile's version (pnpm/action-setup reads it)", () => {
     const pinned = parseAllDocuments(lock)[0]?.getIn(["importers", ".", "packageManagerDependencies", "pnpm", "version"]);
     expect(pkg.packageManager).toBe(`pnpm@${pinned}`);
-    const pnpm = steps.find((s) => s.uses?.startsWith("pnpm/action-setup@"));
-    expect(pnpm?.with?.version).toBeUndefined();
-    expect(steps.find((s) => s.uses?.startsWith("actions/setup-node@"))?.with?.["node-version"]).toBe(24);
-  });
-
-  it("installs, typechecks, tests, builds, runs Playwright, then the preview check, in order, without secrets or deploy", () => {
-    expect(steps.slice(1).flatMap((s) => (s.run ? [s.run] : []))).toEqual([
-      "pnpm i --frozen-lockfile",
-      "pnpm typecheck",
-      "pnpm test",
-      "pnpm build",
-      `echo "version=$(pnpm exec playwright --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"`,
-      "pnpm exec playwright install --with-deps chromium",
-      "pnpm exec playwright install-deps chromium",
-      "pnpm e2e",
-      "node scripts/preview-url.mjs",
-      "pnpm e2e",
-    ]);
-    expect(ci).not.toMatch(/secrets\.|deploy/i);
-  });
-
-  it("proves the checked-out commit with its own build; a preview failure never fails it", () => {
-    const [own, viaPreview] = steps.filter((s) => s.run === "pnpm e2e");
-    expect(own).toEqual({ run: "pnpm e2e" });
-    expect(steps.indexOf(own!)).toBeLessThan(steps.findIndex((s) => s.uses?.startsWith("actions/upload-artifact@")));
-    expect(viaPreview).toEqual({ if: "steps.preview.outputs.url", "continue-on-error": true, run: "pnpm e2e", env: { BASE_URL: "${{ steps.preview.outputs.url }}" } });
-  });
-
-  it("expects the preview at the PR head, not the merge SHA it checks out", () => {
-    expect(steps.find((s) => s.run === "node scripts/preview-url.mjs")).toMatchObject({
-      id: "preview",
-      env: { PREVIEW_URL: "${{ vars.PREVIEW_URL }}", PREVIEW_SHA: "${{ github.event.pull_request.head.sha || github.sha }}" },
-    });
-  });
-
-  it("caches browsers and keeps the report on failure", () => {
-    const cache = steps.find((s) => s.uses?.startsWith("actions/cache@"));
-    expect(cache?.with).toMatchObject({ path: "~/.cache/ms-playwright", key: "playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}" });
-    expect(steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"))).toMatchObject({ if: "failure()" });
   });
 });
 
