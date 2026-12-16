@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+// Live discovery only: these requests read public metadata and never register, claim or sign in.
+// The full manual flow with mocked GitHub (A20, E10) runs in the Worker tests.
 test("agents can discover registration from the public site and MCP resources", async ({ request, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   const challenge = await request.post("/mcp", { data: { jsonrpc: "2.0", id: 1, method: "initialize" } });
@@ -24,19 +26,56 @@ test("agents can discover registration from the public site and MCP resources", 
   const metadata = await server.json();
   expect(metadata.issuer).toBe(origin);
   expect(metadata.scopes_supported).toEqual(["mcp"]);
+  expect(metadata.registration_endpoint).toBe(`${origin}/oauth/register`);
+  // No polling grant, revocation or event endpoints: the manual claim reuses the authorization-code grant.
+  expect(metadata.grant_types_supported).toEqual(["authorization_code", "refresh_token"]);
+  expect(metadata).not.toHaveProperty("revocation_endpoint");
   expect(metadata.agent_auth).toEqual({
     skill: `${origin}/auth.md`,
-    register_uri: metadata.registration_endpoint,
-    identity_types_supported: ["github"],
-    github: { credential_types_supported: ["access_token", "refresh_token"] },
+    register_uri: `${origin}/agent/identity`,
+    identity_endpoint: `${origin}/agent/identity`,
+    claim_uri: `${origin}/agent/identity/claim`,
+    claim_endpoint: `${origin}/agent/identity/claim`,
+    identity_types_supported: ["anonymous"],
+    anonymous: { credential_types_supported: ["access_token", "refresh_token"] },
   });
 
-  const skill = await request.get(metadata.agent_auth.skill);
+  // A browser navigation still gets the Markdown guide, not the SPA.
+  const skill = await request.get(metadata.agent_auth.skill, { headers: { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" } });
   expect(skill.status()).toBe(200);
   expect(skill.headers()["content-type"]).toMatch(/^text\/markdown\b/);
   const markdown = await skill.text();
   expect(markdown).toMatch(/^# .*auth\.md\b/im);
-  for (const endpoint of [metadata.registration_endpoint, metadata.authorization_endpoint, metadata.token_endpoint]) {
+  const { agent_auth: auth } = metadata;
+  for (const endpoint of [metadata.registration_endpoint, metadata.authorization_endpoint, metadata.token_endpoint, auth.register_uri, auth.claim_uri]) {
     expect(markdown).toContain(new URL(endpoint).pathname);
+  }
+  for (const doc of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/agent/claim"]) {
+    expect(markdown).toContain(doc);
+  }
+  // The manual claim and its documented deviations from WorkOS.
+  for (const text of [
+    '{"type":"anonymous"',
+    '"github_login"',
+    '"code_challenge_method":"S256"',
+    "registration_id",
+    "verification_uri",
+    "code_verifier",
+    "grant_type=refresh_token",
+    "## Differences from WorkOS user claims",
+    "GitHub login instead of email",
+    "Manual code handoff instead of polling",
+    "## Errors and recovery",
+  ]) {
+    expect(markdown).toContain(text);
+  }
+  expect(markdown).not.toMatch(/urn:workos:agent-auth:grant-type:claim/);
+
+  // The registration and claim endpoints accept only POST: a read is rejected, never served by the SPA.
+  for (const endpoint of [auth.register_uri, auth.claim_uri]) {
+    const read = await request.get(endpoint);
+    expect(read.status()).toBeGreaterThanOrEqual(400);
+    expect(read.status()).toBeLessThan(500);
+    expect(read.headers()["content-type"] ?? "").not.toMatch(/^text\/html\b/);
   }
 });
