@@ -60,6 +60,20 @@ describe("buildGraph", () => {
     expect(graph().edges.find((e) => e.source === `${B}#lint`)).toMatchObject({ deletable: true, type: "needs" });
   });
 
+  it("lays files out left to right: entry column, then ci column, files stacked within a column", () => {
+    const fs = [...files(), file("ci", ".github/workflows/deploy.yml", BUILD), file("release", ".github/workflows/main.yml", ENTRY)];
+    const g = graph(fs);
+    const [build, deploy, main, release] = [B, "ci:.github/workflows/deploy.yml", E, "release:.github/workflows/main.yml"].map((id) => node(g, id));
+    expect(main!.position.x).toBe(release!.position.x);
+    expect(build!.position.x).toBe(deploy!.position.x);
+    expect(main!.position.x).toBeLessThan(build!.position.x);
+    expect(main!.position.x + (main!.style!.width as number)).toBeLessThan(build!.position.x);
+    expect(release!.position.y).toBeGreaterThanOrEqual(main!.position.y + (main!.style!.height as number));
+    expect(deploy!.position.y).toBeGreaterThanOrEqual(build!.position.y + (build!.style!.height as number));
+    // jobs inside a file stay left to right
+    expect(node(g, `${B}#lint`).position.x).toBeLessThan(node(g, `${B}#test`).position.x);
+  });
+
   it("places pinned positions over the auto layout", () => {
     const auto = graph();
     const layout: Layout = { v: 1, groups: { [B]: { x: 900, y: 700 } }, nodes: { [`${B}#test`]: { x: 11, y: 22 } } };

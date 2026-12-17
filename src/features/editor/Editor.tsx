@@ -8,7 +8,7 @@ import { api } from "@/api/client";
 import { ErrorText } from "@/components/ErrorText";
 import { Page } from "@/components/Layout";
 import { Alert, Button, Empty } from "@/components/ui";
-import { useRepo, useRepoParams } from "@/features/repo";
+import { useBranchParam, useRepo, useRepoParams } from "@/features/repo";
 import { cn, plural } from "@/lib/utils";
 import { Canvas } from "./Canvas";
 import { FileList } from "./FileList";
@@ -16,15 +16,18 @@ import { CI, fileKey } from "./model";
 import { Properties } from "./Properties";
 import { Publish } from "./Publish";
 import { NewWorkflow } from "./NewWorkflow";
+import { RunsPanel } from "./RunsPanel";
 import { createEditorStore, useEditor, writableBranches, type ChangedFile, type EditorStore } from "./store";
 import { confirmDeleteJobs, ErrorBanner, Toolbar } from "./Toolbar";
 
 type View = "graph" | "yaml";
+/** DAG mode: View (default) is the read-only graph with live run state, Edit the editor. */
+type Mode = "view" | "edit";
 
 // CodeMirror is only downloaded when the YAML view is first opened.
 const YamlPane = lazy(() => import("./YamlPane").then((m) => ({ default: m.YamlPane })));
 
-/** CI editor routes (graph and `publish`): load the `ci` tree once per visit and share one store between both screens. */
+/** DAG routes (graph and `publish`): load the `ci` tree once per visit and share one store between both screens. */
 export function Editor() {
   const { owner, repo, base } = useRepoParams();
   const repoQ = useRepo();
@@ -72,7 +75,13 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
   const publishing = !!useMatch("/:owner/:repo/editor/publish");
   const navigate = useNavigate();
   const { fitView } = useReactFlow();
-  const [view, setView] = useState<View>("graph");
+  const [mode, setMode] = useState<Mode>("view");
+  const edit = mode === "edit";
+  const [tab, setView] = useState<View>("graph");
+  const view = edit ? tab : "graph";
+  const [branch] = useBranchParam();
+  const [runsOf, setRunsOf] = useState<string[] | null>(null);
+  const canEdit = canWrite && edit;
   // cached by texts, positions and pin state: re-renders on edits, and on moves/Pin layout while pinned
   const changed = useEditor(store, () => store.changedFiles());
   const changedKeys = useMemo(() => new Set(changed.map((f) => fileKey(f))), [changed]);
@@ -98,7 +107,7 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
           </Alert>
         </div>
       )}
-      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={() => navigate("publish")} view={view} onView={setView} owner={owner} repo={repo} onNewWorkflow={() => setNewWf(CI)} />
+      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={() => navigate("publish")} view={view} onView={setView} mode={mode} onMode={setMode} owner={owner} repo={repo} onNewWorkflow={() => setNewWf(CI)} />
       {newWf && <NewWorkflow store={store} owner={owner} repo={repo} branch={newWf} onClose={() => setNewWf(null)} />}
       <div className="flex-1 min-h-[480px] grid grid-cols-1 md:grid-cols-[220px_1fr] xl:grid-cols-[220px_1fr_280px]">
         <aside className="hidden md:block border-r border-border-soft bg-bg-inset overflow-y-auto">
@@ -110,7 +119,7 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
             branches={[...writable]}
             writable={writable}
             defaultBranch={tree.defaultBranch}
-            canWrite={canWrite}
+            canWrite={canEdit}
             onAdd={setNewWf}
             onRestore={(fk) => store.restoreFile(fk)}
             onGo={(fk) => {
@@ -120,30 +129,34 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
           />
         </aside>
         <div className="relative">
-          <div role="tabpanel" id="editor-view" aria-labelledby={`editor-tab-${view}`} className="absolute inset-0">
+          <div role={edit ? "tabpanel" : undefined} id="editor-view" aria-labelledby={edit ? `editor-tab-${view}` : undefined} className="absolute inset-0">
             {view === "graph" && empty ? (
               <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-fg-muted">
                 <span>No workflows yet. Start with a reusable workflow in <span className="mono">{CI}</span>, then an entry point in <span className="mono">{tree.defaultBranch}</span> that calls it.</span>
-                {canWrite && (
+                {canEdit && (
                   <div className="flex gap-2">
                     <Button size="sm" onClick={() => setNewWf(CI)}>+ Workflow in {CI}</Button>
                     {writable.has(tree.defaultBranch) && <Button size="sm" onClick={() => setNewWf(tree.defaultBranch)}>+ Entry point in {tree.defaultBranch}</Button>}
                   </div>
                 )}
               </div>
-            ) : view === "graph" ? <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canWrite} /> : <Suspense fallback={<Empty>Loading YAML…</Empty>}><YamlPane store={store} canWrite={canWrite} /></Suspense>}
+            ) : view === "graph" ? <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canEdit} view={edit ? undefined : { branch, onOpen: setRunsOf }} /> : <Suspense fallback={<Empty>Loading YAML…</Empty>}><YamlPane store={store} canWrite={canWrite} /></Suspense>}
           </div>
           <ErrorBanner store={store} />
         </div>
-        <aside aria-label="Properties" className="hidden xl:block border-l border-border-soft bg-bg-inset overflow-y-auto">
-          <Properties store={store} canWrite={canWrite} owner={owner} repo={repo} onDelete={(id) => confirmDeleteJobs(store, [id])} />
+        <aside aria-label={edit ? "Properties" : "Runs"} className="hidden xl:block border-l border-border-soft bg-bg-inset overflow-y-auto">
+          {edit ? (
+            <Properties store={store} canWrite={canWrite} owner={owner} repo={repo} onDelete={(id) => confirmDeleteJobs(store, [id])} />
+          ) : (
+            <RunsPanel owner={owner} repo={repo} workflows={runsOf} branch={branch} />
+          )}
         </aside>
       </div>
     </main>
   );
 }
 
-function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, onView, owner, repo, onNewWorkflow }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish: () => void; view: View; onView: (v: View) => void; owner: string; repo: string; onNewWorkflow: () => void }) {
+function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, onView, mode, onMode, owner, repo, onNewWorkflow }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish: () => void; view: View; onView: (v: View) => void; mode: Mode; onMode: (m: Mode) => void; owner: string; repo: string; onNewWorkflow: () => void }) {
   const hunks = useMemo(() => changed.reduce((n, f) => n + structuredPatch(f.path, f.path, f.before, f.after ?? "", "", "", { context: 0 }).hunks.length, 0), [changed]);
   const tab = (v: View) => ({
     role: "tab",
@@ -165,12 +178,23 @@ function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, on
     <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-border-soft">
       <span className="text-[12px] text-fg-muted">Branch</span>
       <span className="mono text-[12px] border border-border rounded-md px-2 py-0.5" title={baseHead}>{CI} @ {baseHead.slice(0, 7)}</span>
-      <div role="tablist" aria-label="View" className="flex gap-0.5 border border-border rounded-md p-0.5">
-        <button {...tab("graph")}>Graph</button>
-        <button {...tab("yaml")}>YAML</button>
-      </div>
-      {canWrite && <Toolbar store={store} files={files} owner={owner} repo={repo} onNewWorkflow={onNewWorkflow} />}
+      {mode === "edit" && (
+        <>
+          <div role="tablist" aria-label="View" className="flex gap-0.5 border border-border rounded-md p-0.5">
+            <button {...tab("graph")}>Graph</button>
+            <button {...tab("yaml")}>YAML</button>
+          </div>
+          {canWrite && <Toolbar store={store} files={files} owner={owner} repo={repo} onNewWorkflow={onNewWorkflow} />}
+        </>
+      )}
       <div className="flex-1" />
+      <div role="group" aria-label="Mode" className="flex gap-0.5 border border-border rounded-md p-0.5">
+        {(["edit", "view"] as const).map((m) => (
+          <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)} className={cn("px-2.5 py-1 rounded text-[12px]", mode === m ? "bg-muted text-fg" : "text-fg-muted hover:text-fg")}>
+            {m === "edit" ? "Edit" : "View"}
+          </button>
+        ))}
+      </div>
       <span className="text-[12px] text-fg-muted">{changed.length ? `${plural(hunks, "change")} in ${plural(changed.length, "file")}` : "No changes"}</span>
       <Button variant="primary" size="sm" disabled={!changed.length} onClick={onPublish}>Publish…</Button>
     </div>

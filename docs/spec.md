@@ -8,7 +8,7 @@ GitHub limits checked against the docs on 2026-12-10 (see §11).
 A stateless web panel with two sections:
 
 1. **Actions**: runs per workflow file, like GitHub's Actions tab. Workflows with `workflow_dispatch` get an input form. Plus a run card.
-2. **CI editor**: a graph of jobs across all workflow files (`ci` and the entry points in `master`/`release`). Everything that makes up the CI is editable from the UI: workflow files (create, delete), triggers (`on:`), dispatch/call inputs, jobs (add, delete, fields, `uses`/`with`/`secrets`, env, steps), `needs` by drawing arrows. Publish as a commit or a PR, per branch (`ci`, default branch, `release`).
+2. **DAG**: a graph of jobs across all workflow files (`ci` and the entry points in `master`/`release`). Everything that makes up the CI is editable from the UI: workflow files (create, delete), triggers (`on:`), dispatch/call inputs, jobs (add, delete, fields, `uses`/`with`/`secrets`, env, steps), `needs` by drawing arrows. Publish as a commit or a PR, per branch (`ci`, default branch, `release`).
 
 GitHub stores the configs, runs the jobs, and stores runs, logs and artifacts. The panel has no DB, queues, runners or storage. Every action uses the current user's GitHub App user access token. There is no shared privileged token (PAT, installation token).
 
@@ -249,10 +249,10 @@ Tomator is the red tomato robot from the gha-tomator GitHub App, with a green st
 | Repositories | `/repos` | Actions of the picked repo |
 | Actions | `/:o/:r/actions/:workflow?` | Run card (open run, or after dispatch) |
 | Run card | `/:o/:r/runs/:id` | Actions, GitHub logs/artifacts |
-| CI editor | `/:o/:r/editor` | Publish |
-| Publish | `/:o/:r/editor/publish` | CI editor (stale / back), PR on GitHub |
+| DAG | `/:o/:r/editor` | Publish, Run card |
+| Publish | `/:o/:r/editor/publish` | DAG (stale / back), PR on GitHub |
 
-Header on repo screens: logo → Landing, repo switcher → Repositories, tabs Actions / CI editor, theme toggle, user menu with sign out. From any screen: 401 or expired session → Landing, then back to the same URL after sign-in.
+Header on repo screens: logo → Landing, repo switcher → Repositories, branch selector ("All branches" or one branch of the repo; used by DAG View), tabs DAG / Actions, theme toggle, user menu with sign out. From any screen: 401 or expired session → Landing, then back to the same URL after sign-in.
 
 ### 6.0 Sign-in and repo picker
 
@@ -283,17 +283,23 @@ The tab favicon normally shows Tomator. On a run card it reflects the current ru
 
 External check apps (codeql etc.) and legacy commit statuses are not shown: they aren't Actions runs.
 
-### 6.3 CI editor
+### 6.3 DAG
 
 1. Pick a repo → load all `ci:.github/workflows/*.y(a)ml` and the entry files from the default branch and `release`, plus each branch HEAD SHA (`baseHead` for `ci`, `heads[branch]` for entry branches). A missing `release` branch is shown as "no release branch" and nothing can be added there.
 2. Canvas: each file is a group frame, jobs are nodes, `needs` are solid arrows inside a file, `uses: …@ci` calls are dashed lines from a job to the called file's frame. Zoom/pan/minimap, "go to file" from the list on the left. A node shows id, name, `runs-on` or `uses`, badges for `matrix`, `concurrency`, `if`. Matrix size is shown only for a static matrix; a `fromJSON(...)` matrix shows "matrix (dynamic)". All files are editable with push permission (entry files included).
-3. Layout: automatic (elk/dagre) on each open. A "Pin layout" button writes coordinates to `ci:.github/ci-graph.json` in the same commit. If the file exists, the layout comes from it and new nodes are placed automatically.
+3. Layout: automatic (dagre) on each open, left to right: entry files in the left column, `ci` files in the column to the right, files stacked vertically within a column; jobs inside a file left to right. "Auto layout" uses the same rule. A "Pin layout" button writes coordinates to `ci:.github/ci-graph.json` in the same commit. If the file exists, the layout comes from it and new nodes are placed automatically.
 4. "+ Job" in the selected file (or the first `ci` file): id, kind (`runs-on` job with a stub step, or a call of a `ci` workflow: `uses: OWNER/REPO/.github/workflows/<file>@ci` + `secrets: inherit`). "Delete job": the job's range is removed and its id is removed from `needs` of other jobs in the same file. If `needs.<id>.outputs` expressions reference it, deletion is blocked with a list of places.
 5. Draw arrow A→B → B gets `needs: A`. Delete the arrow → removed. A cycle is rejected at connect time, with the cycle highlighted.
 6. Properties panel (§6.4): the selected job, or the selected file (workflow settings and triggers) when no job is selected.
 7. "YAML" tab: source text, manual editing (escape hatch). The graph rebuilds from the text.
 8. "Publish" → screen: one section per branch with changes (`ci`, default branch, `release`). Each section: unified diff of each changed file, validation result, mode (commit / PR), commit message, its own "Write" button. Writing one branch keeps the unpublished edits of the others.
 9. No changes (empty diff) → the write button is disabled.
+10. Edit / View toggle next to "No changes" / "Publish…". View is the default on open. Edit is the current editor. View draws the same graph read-only (no toolbar edits, drag, connect or delete) as live CI state:
+    - Each entry file frame and each job node is outlined in the color of its last run (last run of that workflow on the header's branch selection, any event): green success, red failure, grey cancelled/skipped, yellow queued/waiting/running. Running pulses yellow like a running job on GitHub; queued/waiting is yellow without pulse. The frame shows the run number, branch and short SHA of that run.
+    - `ci` jobs take their status from the job named `<caller job> / <called job>` in the last run of the calling entry workflow; a `ci` frame takes the color of its latest such call.
+    - Never-run workflows/jobs have no outline.
+    - While any shown run is active, refresh like the Actions run list (tech plan §7).
+    - Click on a frame or job opens a right side panel (in place of Properties) with the runs list of that workflow, same as Actions `?workflow=<id>` (for a `ci` file: runs of its calling entry workflows); a row opens the Run card.
 
 ### 6.4 Editor panels and actions
 

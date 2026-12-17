@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Connection, Edge, Node } from "@xyflow/react";
 import type { CiTree } from "@shared/schemas";
-import { Canvas } from "./Canvas";
+import { Canvas, type CanvasView } from "./Canvas";
+import type { Live } from "./live";
 import { createEditorStore, type EditorStore } from "./store";
 
 type FlowProps = {
@@ -19,7 +21,8 @@ type FlowProps = {
   onPaneClick: () => void;
 };
 // Capture what Canvas hands to React Flow; rendering it needs layout APIs happy-dom lacks.
-const flow = vi.hoisted(() => ({ props: null as unknown as FlowProps }));
+const flow = vi.hoisted(() => ({ props: null as unknown as FlowProps, api: vi.fn() }));
+vi.mock("@/api/client", async (orig) => ({ ...(await orig<object>()), api: flow.api }));
 vi.mock("@xyflow/react", async (orig) => ({
   ...(await orig<object>()),
   ReactFlow: (p: FlowProps) => {
@@ -37,10 +40,11 @@ const tree: CiTree = { skipped: [], baseHead: "a".repeat(40), defaultBranch: "ma
 const node = (id: string) => flow.props.nodes.find((n) => n.id === id)!;
 
 let store: EditorStore;
-const show = (canWrite = true) => {
+const show = (canWrite = true, t = tree, view?: CanvasView) => {
   store = createEditorStore({ owner: "acme", repo: "app", canWrite });
-  store.load(tree, { restore: false });
-  render(<Canvas store={store} tree={tree} owner="acme" repo="app" canWrite={canWrite} />);
+  store.load(t, { restore: false });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={qc}><Canvas store={store} tree={t} owner="acme" repo="app" canWrite={canWrite} view={view} /></QueryClientProvider>);
 };
 
 beforeEach(() => sessionStorage.clear());
@@ -138,5 +142,46 @@ describe("Canvas", () => {
     expect(node(`${B}#test`).selected).toBeFalsy();
     act(() => flow.props.onPaneClick());
     expect(store.getState().selection).toEqual({});
+  });
+
+  describe("View", () => {
+    const E = "master:.github/workflows/main.yml";
+    const withEntry: CiTree = { ...tree, files: [...tree.files, { branch: "master", path: ".github/workflows/main.yml", text: "on: push\njobs:\n  call:\n    uses: acme/app/.github/workflows/build.yml@ci\n", oid: "2" }] };
+    const run = { id: 7, run_number: 42, head_branch: "master", head_sha: "abc1234def", status: "in_progress", conclusion: null };
+    const jobs = [
+      { name: "call / lint", status: "completed", conclusion: "failure" },
+      { name: "call / test", status: "in_progress", conclusion: null },
+    ];
+    const live = (id: string) => node(id).data.live as Live | undefined;
+
+    it("outlines frames and jobs with the last run, ci jobs by `caller / called`, read-only, and opens runs on click", async () => {
+      flow.api.mockImplementation((path: string) => Promise.resolve(path.includes("/runs?") ? { runs: [run] } : { run, jobs, artifacts: [] }));
+      const onOpen = vi.fn();
+      show(false, withEntry, { branch: "master", onOpen });
+      await waitFor(() => expect(live(E)).toBeDefined());
+      expect(flow.api).toHaveBeenCalledWith("/api/r/acme/app/runs?workflow=main.yml&per_page=1&branch=master");
+      expect(flow.api).toHaveBeenCalledWith("/api/r/acme/app/runs/7");
+      expect(live(E)).toMatchObject({ tone: "warn", pulse: true, run: { run_number: 42 } });
+      expect(live(`${E}#call`)).toMatchObject({ tone: "warn", pulse: true });
+      expect(live(B)).toMatchObject({ tone: "warn", pulse: true, run: { id: 7 } });
+      expect(live(`${B}#lint`)).toEqual({ tone: "bad", pulse: false, run: undefined });
+      expect(live(`${B}#test`)).toMatchObject({ tone: "warn", pulse: true });
+      expect(flow.props.nodesDraggable).toBe(false);
+      expect(flow.props.deleteKeyCode).toBeNull();
+
+      act(() => flow.props.onNodeClick(null, node(`${B}#lint`)));
+      expect(onOpen).toHaveBeenLastCalledWith(["main.yml"]);
+      act(() => flow.props.onNodeClick(null, node(E)));
+      expect(onOpen).toHaveBeenLastCalledWith(["main.yml"]);
+      act(() => flow.props.onPaneClick());
+      expect(onOpen).toHaveBeenLastCalledWith(null);
+    });
+
+    it("loads no runs in Edit", () => {
+      flow.api.mockClear();
+      show(true, withEntry);
+      expect(flow.api).not.toHaveBeenCalled();
+      expect(live(E)).toBeUndefined();
+    });
   });
 });
