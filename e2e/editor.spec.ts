@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 /**
- * Click-through of the CI editor against an in-memory fake of the Worker API (no GitHub, no session):
+ * Click-through of the DAG editor against an in-memory fake of the Worker API (no GitHub, no session):
  * empty repo → reusable workflow → jobs, triggers, inputs, steps, env, comments → entry point → publish per branch.
  */
 const O = "acme", R = "app", BASE = `/api/r/${O}/${R}`;
@@ -75,6 +75,7 @@ test("editor click-through: empty ci to two published branches", async ({ page }
   const f = fake();
   await mock(page, f);
   await page.goto(`/${O}/${R}/editor`);
+  await page.getByRole("button", { name: "Edit", exact: true }).click(); // DAG opens in View
 
   // empty ci: hints in the list, + Job disabled with a visible reason
   await expect(page.getByText(/No reusable workflows yet/)).toBeVisible();
@@ -209,6 +210,7 @@ test("editor click-through: existing files, needs by drag, triggers on a string 
   f.files.ci![".github/workflows/checks.yml"] = "# reusable checks\nname: checks\non: workflow_call\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make lint # fast\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n";
   await mock(page, f);
   await page.goto(`/${O}/${R}/editor`);
+  await page.getByRole("button", { name: "Edit", exact: true }).click(); // DAG opens in View
   const props = page.getByRole("complementary", { name: "Properties" });
 
   // needs by dragging lint → test

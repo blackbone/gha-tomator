@@ -35,7 +35,7 @@ registerTools([
     execute: async () => ({
       about: `gha-tomator: ${SIGN_IN_DESCRIPTION} It lists workflow runs, starts manual (workflow_dispatch) runs and edits workflows as a graph.`,
       signIn: "The user clicks \"Sign in with GitHub\" and approves on GitHub; agents cannot sign in for them. If the GitHub App is not installed, /install links to its install page.",
-      navigation: "After sign-in, / lists repositories. /{owner}/{repo}/actions lists workflows and runs, filterable by workflow, branch, event, status and commit SHA; Run workflow starts a manual run. /{owner}/{repo}/runs/{id} shows a run with jobs and logs. /{owner}/{repo}/editor edits workflows locally until the user publishes.",
+      navigation: "After sign-in, / lists repositories. /{owner}/{repo}/actions lists workflows and runs, filterable by workflow, branch, event, status and commit SHA; Run workflow starts a manual run. /{owner}/{repo}/runs/{id} shows a run with jobs and logs. /{owner}/{repo}/editor is the DAG: View draws the workflow graph with the last run state; Edit changes workflows locally until the user publishes.",
       tools: "Signed in, the current screen adds tools: search_repositories and open_actions on the repository list; list_workflows, list_runs and open_run on Actions. The commit SHA filter, Run workflow, New workflow and Add job forms can be filled, but only the user submits them.",
     }),
   },

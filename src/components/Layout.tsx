@@ -2,7 +2,8 @@ import { NavLink, Link, Outlet, useParams } from "react-router";
 import { ChevronDown, Moon, Sun } from "lucide-react";
 import { useState } from "react";
 import { useMe, signOut } from "@/features/auth/auth";
-import { Button } from "@/components/ui";
+import { Button, Select } from "@/components/ui";
+import { useBranches, useBranchParam } from "@/features/repo";
 import { cn } from "@/lib/utils";
 import { McpSetup } from "@/components/McpSetup";
 
@@ -24,9 +25,25 @@ function ThemeToggle() {
   );
 }
 
+/** "All branches" or one branch: the repo screens' shared selection (DAG View reads it, Actions filters by it). */
+function BranchSelect() {
+  const branches = useBranches();
+  const [branch, setBranch] = useBranchParam();
+  return (
+    <Select aria-label="Branch" className="min-w-36" value={branch} onChange={(e) => setBranch(e.target.value)}>
+      <option value="">All branches</option>
+      {branch && !branches.data?.some((b) => b.name === branch) && <option>{branch}</option>}
+      {(branches.data ?? []).map((b) => <option key={b.name}>{b.name}</option>)}
+    </Select>
+  );
+}
+
 export function Layout() {
   const { owner, repo } = useParams();
   const me = useMe().data;
+  const [branch] = useBranchParam();
+  // tabs keep the branch selection
+  const qs = branch ? `?${new URLSearchParams({ branch })}` : "";
   const tab = ({ isActive }: { isActive: boolean }) => cn("px-3 py-1.5 rounded-md hover:no-underline", isActive ? "bg-muted text-fg" : "text-fg-muted hover:text-fg");
   return (
     <div className="min-h-screen flex flex-col">
@@ -41,9 +58,10 @@ export function Layout() {
               <span className="mono text-[13px]">{owner} / {repo}</span>
               <ChevronDown className="w-3 h-3 text-fg-muted" />
             </Link>
+            <BranchSelect />
             <nav className="flex gap-1 flex-wrap">
-              <NavLink to={`/${owner}/${repo}/actions`} className={tab}>Actions</NavLink>
-              <NavLink to={`/${owner}/${repo}/editor`} className={tab}>CI editor</NavLink>
+              <NavLink to={`/${owner}/${repo}/editor${qs}`} className={tab}>DAG</NavLink>
+              <NavLink to={`/${owner}/${repo}/actions${qs}`} className={tab}>Actions</NavLink>
             </nav>
           </>
         )}

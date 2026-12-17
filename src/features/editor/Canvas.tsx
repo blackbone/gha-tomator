@@ -3,6 +3,7 @@ import { Background, Controls, MiniMap, ReactFlow, type OnBeforeDelete } from "@
 import type { CiTree } from "@shared/schemas";
 import "@xyflow/react/dist/style.css";
 import "./flow.css";
+import { entryNames, liveState, useLastRuns, workflowsOf } from "./live";
 import { buildGraph, fileKey, splitNode } from "./model";
 import { edgeTypes, nodeTypes } from "./nodes";
 import { useEditor, writableBranches, type EditorStore } from "./store";
@@ -10,15 +11,26 @@ import { confirmDeleteJobs } from "./Toolbar";
 
 const DELETE_KEYS = ["Delete", "Backspace"];
 
-export function Canvas({ store, tree, owner, repo, canWrite }: { store: EditorStore; tree: CiTree; owner: string; repo: string; canWrite: boolean }) {
+/** `view`: DAG View, the read-only graph with live run state; a click on a frame or job opens its workflows' runs, the pane closes them (null). */
+export type CanvasView = { branch: string; onOpen: (workflows: string[] | null) => void };
+
+export function Canvas({ store, tree, owner, repo, canWrite, view }: { store: EditorStore; tree: CiTree; owner: string; repo: string; canWrite: boolean; view?: CanvasView }) {
   const texts = useEditor(store, (s) => s.texts);
   const positions = useEditor(store, (s) => s.positions);
   const highlight = useEditor(store, (s) => s.highlight);
   const deleted = useEditor(store, (s) => s.deleted);
-  const graph = useMemo(
+  const built = useMemo(
     () => buildGraph(tree.files.filter((f) => !deleted.has(fileKey(f))).map((f) => ({ ...f, text: texts[fileKey(f)] ?? f.text })), positions, owner, repo, highlight, canWrite, writableBranches(tree)),
     [tree, texts, deleted, positions, highlight, owner, repo, canWrite],
   );
+  const viewing = !!view;
+  const names = useMemo(() => (viewing ? entryNames(built.nodes) : []), [viewing, built]);
+  const last = useLastRuns(owner, repo, names, view?.branch ?? "");
+  const graph = useMemo(() => {
+    if (!last.size) return built;
+    const live = liveState(built.nodes, built.edges, last);
+    return { ...built, nodes: built.nodes.map((n) => (live.has(n.id) ? { ...n, data: { ...n.data, live: live.get(n.id) } } : n)) };
+  }, [built, last]);
   // Drag frames stay local; the store only gets the final position, which rebuilds the graph once.
   const [nodes, setNodes] = useState(graph.nodes);
   const [edges, setEdges] = useState(graph.edges); // local so edge selection (Delete key) sticks
@@ -53,8 +65,15 @@ export function Canvas({ store, tree, owner, repo, canWrite }: { store: EditorSt
       onNodeDragStop={(_, _node, dragged) => {
         for (const n of dragged) store.move(n.id, n.position.x, n.position.y);
       }}
-      onNodeClick={(_, n) => store.select(n.parentId ? { fileKey: splitNode(n.id).fk, nodeId: n.id } : { fileKey: n.id })}
-      onPaneClick={() => store.select({})}
+      onNodeClick={(_, n) => {
+        const fk = n.parentId ? splitNode(n.id).fk : n.id;
+        store.select(n.parentId ? { fileKey: fk, nodeId: n.id } : { fileKey: fk });
+        view?.onOpen(workflowsOf(built.nodes, built.edges, fk));
+      }}
+      onPaneClick={() => {
+        store.select({});
+        view?.onOpen(null);
+      }}
       nodesDraggable={canWrite}
       nodesConnectable={canWrite}
       fitView
