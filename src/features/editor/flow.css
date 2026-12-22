@@ -30,3 +30,7 @@
 .react-flow__minimap { border: 1px solid var(--border); border-radius: 6px; }
 /* `group` is our own node type: drop React Flow's built-in group frame. */
 .react-flow__node-group { padding: 0; border: 0; border-radius: 0; background: transparent; text-align: left; box-shadow: none !important; }
+/* DAG View: a running job's outline pulses like GitHub's running icon; static when motion is reduced. */
+.dag-pulse { animation: dag-pulse 1.6s ease-in-out infinite; }
+@keyframes dag-pulse { 50% { outline-color: color-mix(in srgb, var(--warn) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .dag-pulse { animation: none; } }

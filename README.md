@@ -22,7 +22,7 @@
   <a href="#security">Security</a>
 </p>
 
-![CI editor showing preview.yml on main calling release.yml on ci, with the unit test job selected](branding/readme/editor.png)
+![DAG editor showing preview.yml on main calling release.yml on ci, with the unit test job selected](branding/readme/editor.png)
 
 ## Quick start
 
@@ -38,7 +38,7 @@
 | --- | --- |
 | **Actions** | Filter runs by workflow, branch, event, status, or commit SHA. Start a manual run and jump straight to it. |
 | **Run details** | Find the failed job, open its logs on GitHub, and download artifacts from the run. |
-| **CI editor** | Draw dependencies between jobs, edit steps and inputs, and switch between the graph and YAML. |
+| **DAG** | See the last run of every workflow and job on the graph; in Edit, draw dependencies between jobs, edit steps and inputs, and switch between the graph and YAML. |
 | **Publish** | Review the diff for each branch, then commit directly or open a pull request. |
 
 The editor keeps reusable workflows on a separate `ci` branch. In the example above, `preview.yml` on `main` calls `release.yml@ci`. The build runs first, then three checks run in parallel. Deployment waits for all three.

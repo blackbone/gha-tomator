@@ -7,10 +7,13 @@ import type { CiTree } from "@shared/schemas";
 import { Editor } from "./Editor";
 import { FileList } from "./FileList";
 import type { EditorStore } from "./store";
+import type { Canvas as CanvasFn } from "./Canvas";
 
-const m = vi.hoisted(() => ({ api: vi.fn(), repo: {} as Record<string, unknown>, fitView: vi.fn(), store: null as null | EditorStore, parserFails: false }));
+type CanvasProps = Parameters<typeof CanvasFn>[0];
+
+const m = vi.hoisted(() => ({ api: vi.fn(), repo: {} as Record<string, unknown>, fitView: vi.fn(), store: null as null | EditorStore, parserFails: false, canvas: null as null | CanvasProps, branch: "" }));
 vi.mock("@/api/client", async (orig) => ({ ...(await orig<object>()), api: m.api }));
-vi.mock("@/features/repo", () => ({ useRepoParams: () => ({ owner: "acme", repo: "app", base: "/api/r/acme/app" }), useRepo: () => m.repo }));
+vi.mock("@/features/repo", () => ({ useRepoParams: () => ({ owner: "acme", repo: "app", base: "/api/r/acme/app" }), useRepo: () => m.repo, useBranchParam: () => [m.branch, vi.fn()] }));
 vi.mock("@/features/auth/auth", () => ({ useMe: () => ({ data: { login: "bb" } }) }));
 // parserFails: the on-demand schema parser fails to load, so the publish screen must fall back to the cheap checks
 vi.mock("@shared/yaml/validate", async (orig) => {
@@ -24,7 +27,12 @@ vi.mock("./store", async (orig) => {
   return { ...mod, createEditorStore: (...a: Parameters<typeof mod.createEditorStore>) => (m.store = mod.createEditorStore(...a)) };
 });
 // React Flow needs layout APIs happy-dom lacks; the graph itself is covered by model.test.ts.
-vi.mock("./Canvas", () => ({ Canvas: () => null }));
+vi.mock("./Canvas", () => ({
+  Canvas: (p: CanvasProps) => {
+    m.canvas = p;
+    return null;
+  },
+}));
 vi.mock("@xyflow/react", async (orig) => ({ ...(await orig<object>()), useReactFlow: () => ({ fitView: m.fitView }) }));
 
 const BUILD = "on: workflow_call\njobs:\n  lint:\n    runs-on: ubuntu-latest\n";
@@ -45,8 +53,12 @@ function show(path = "/acme/app/editor") {
   return router;
 }
 
+/** The DAG opens in View: switch to Edit. */
+const edit = async () => fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
 beforeEach(() => {
   sessionStorage.clear();
+  m.branch = "";
   m.repo = writable;
   m.api.mockResolvedValue(tree());
 });
@@ -70,6 +82,7 @@ describe("Editor", () => {
     const empty: CiTree = { skipped: [], baseHead: HEAD, defaultBranch: "master", heads: { ci: HEAD, master: "m".repeat(40) }, layout: null, files: [] };
     m.api.mockResolvedValue(empty);
     const router = show();
+    await edit();
     expect(await screen.findByText(/No workflows yet/)).toBeTruthy();
     expect(screen.getByText(/No reusable workflows yet/)).toBeTruthy();
     expect(screen.getByText(/No entry points/)).toBeTruthy();
@@ -136,6 +149,7 @@ describe("Editor", () => {
 
   it("switches between the Graph and YAML tabs; going to a file in YAML shows that file", async () => {
     show();
+    await edit();
     const yamlTab = await screen.findByRole("tab", { name: "YAML" });
     fireEvent.click(yamlTab);
     expect(yamlTab.getAttribute("aria-selected")).toBe("true");
@@ -149,6 +163,7 @@ describe("Editor", () => {
 
   it("follows the ARIA tabs pattern: roving tabindex, arrow keys, labelled tabpanel", async () => {
     show();
+    await edit();
     const graph = await screen.findByRole("tab", { name: "Graph" });
     const yaml = screen.getByRole("tab", { name: "YAML" });
     const panel = screen.getByRole("tabpanel");
@@ -189,6 +204,7 @@ describe("Editor", () => {
 
   it("disables Publish when clean and shows the ci HEAD", async () => {
     show();
+    await edit();
     expect(await screen.findByText("ci @ c1a07e4")).toBeTruthy();
     expect(screen.getByText("No changes")).toBeTruthy();
     expect(screen.getByText("+ Job")).toBeTruthy();
@@ -211,7 +227,7 @@ describe("Editor", () => {
 
   it("Pin layout alone enables Publish with ci-graph.json, and a move while pinned updates it", async () => {
     show();
-    await screen.findByText("No changes");
+    await edit();
     fireEvent.click(screen.getByRole("button", { name: "Pin layout" }));
     expect(screen.getByText(/in 1 file$/)).toBeTruthy();
     const publish = screen.getByText("Publish…") as HTMLButtonElement;
@@ -223,9 +239,51 @@ describe("Editor", () => {
   });
 });
 
+describe("DAG View", () => {
+  const RUN = { id: 7, name: "main", display_title: "main", run_number: 42, run_attempt: 1, event: "push", status: "completed", conclusion: "success", head_branch: "master", head_sha: "abc1234def", path: ".github/workflows/main.yml", workflow_id: 1, check_suite_id: 1, created_at: "2026-12-01T00:00:00Z", run_started_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", html_url: "", head_commit: null, referenced_workflows: [] };
+
+  it("opens in View: read-only graph with live state on the header branch, no editing controls, runs panel instead of Properties", async () => {
+    m.branch = "release";
+    show();
+    const viewBtn = await screen.findByRole("button", { name: "View" });
+    expect(viewBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Edit" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText("No changes")).toBeTruthy();
+    expect(screen.queryByText("+ Job")).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New workflow in ci" })).toBeNull();
+    expect(m.canvas).toMatchObject({ canWrite: false, view: { branch: "release" } });
+    expect(screen.getByRole("complementary", { name: "Runs" }).textContent).toContain("Select a workflow or job to see its runs.");
+    expect(screen.queryByRole("complementary", { name: "Properties" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(m.canvas).toMatchObject({ canWrite: true, view: undefined });
+    expect(screen.getByText("+ Job")).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Properties" })).toBeTruthy();
+  });
+
+  it("a click on a frame lists its workflows' runs in the side panel; a row opens the run card", async () => {
+    m.branch = "master";
+    m.api.mockImplementation((path: string) => Promise.resolve(path.includes("/runs?") ? { runs: [RUN] } : tree()));
+    show();
+    await screen.findByRole("complementary", { name: "Runs" });
+    act(() => m.canvas!.view!.onOpen(["main.yml"]));
+    const panel = within(screen.getByRole("complementary", { name: "Runs" }));
+    expect((await panel.findByRole("link", { name: "main #42" })).getAttribute("href")).toBe("/acme/app/runs/7");
+    expect(m.api).toHaveBeenCalledWith("/api/r/acme/app/runs?per_page=30&workflow=main.yml&branch=master");
+    act(() => m.canvas!.view!.onOpen([]));
+    expect(panel.getByText("No entry workflow calls this file.")).toBeTruthy();
+    act(() => m.canvas!.view!.onOpen(null));
+    expect(panel.getByText("Select a workflow or job to see its runs.")).toBeTruthy();
+  });
+});
+
 describe("Editor properties column", () => {
   const LINT = "ci:.github/workflows/build.yml#lint";
-  const column = async () => within(await screen.findByRole("complementary", { name: "Properties" }));
+  const column = async () => {
+    await edit();
+    return within(await screen.findByRole("complementary", { name: "Properties" }));
+  };
   const selectLint = () => act(() => m.store!.select({ fileKey: "ci:.github/workflows/build.yml", nodeId: LINT }));
   afterEach(() => vi.unstubAllGlobals());
 
@@ -246,6 +304,7 @@ describe("Editor properties column", () => {
 
   it("shows the decorative Tomator hint only while nothing is selected", async () => {
     show();
+    await edit();
     const aside = await screen.findByRole("complementary", { name: "Properties" });
     const col = within(aside);
     const tomator = () => aside.querySelector('img[src="/tomator/tomator-editor.webp"]');

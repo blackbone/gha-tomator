@@ -2,6 +2,7 @@ import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import type { CiFile } from "@shared/schemas";
 import { parseUses, parseWorkflow, type JobInfo } from "@shared/yaml/workflow";
+import type { Live } from "./live";
 
 export const CI = "ci";
 export const fileKey = (f: { branch: string; path: string }) => `${f.branch}:${f.path}`;
@@ -43,8 +44,9 @@ const byKey = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : 
 export const serializeLayout = (l: Layout) =>
   JSON.stringify(l, (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(byKey)) : v), 2) + "\n";
 
-export type JobNodeData = { job: JobInfo; fk: string; readonly: boolean; highlight?: boolean; issue?: string };
-export type GroupNodeData = { label: string; branch: string; readonly: boolean; entry?: boolean; error?: string; jobs: number };
+/** `live`: View mode run state (live.ts). */
+export type JobNodeData = { job: JobInfo; fk: string; readonly: boolean; highlight?: boolean; issue?: string; live?: Live };
+export type GroupNodeData = { label: string; branch: string; readonly: boolean; entry?: boolean; error?: string; jobs: number; live?: Live };
 
 /** Job node size. */
 export const NW = 220, NH = 72;
@@ -82,10 +84,9 @@ export function buildGraph(files: (CiFile & { text: string })[], layout: Layout 
   const nodes: Node[] = [];
   const edges: Edge[] = [];
   const order = [...files].sort((a, b) => Number(a.branch === CI) - Number(b.branch === CI) || a.branch.localeCompare(b.branch) || a.path.localeCompare(b.path));
-  let cx = 0;
-  let row: "entry" | "ci" | null = null;
-  const rowY = { entry: 0, ci: 0 };
-  let rowMaxH = 0;
+  // left to right: entry files in the left column, ci files in the next one, files stacked within a column
+  let col: "entry" | "ci" | null = null;
+  let cx = 0, cy = 0, colMaxW = 0;
 
   const ciByPath = new Map(files.filter((f) => f.branch === CI).map((f) => [f.path, fileKey(f)]));
   const usesEdges: { from: string; toFk: string; ref: string }[] = [];
@@ -95,26 +96,26 @@ export function buildGraph(files: (CiFile & { text: string })[], layout: Layout 
     const entry = f.branch !== CI;
     const readonly = !writable.has(f.branch) || !canWrite; // jobs and arrows are editable only in writable branches with push permission
     const p = fileLayout(f.text);
-    const r: "entry" | "ci" = entry ? "entry" : "ci";
-    if (row !== r) {
-      if (row) rowY.ci = rowY.entry + rowMaxH + GAP * 1.5;
-      row = r;
-      cx = 0;
-      rowMaxH = 0;
+    const c = entry ? "entry" : "ci";
+    if (col !== c) {
+      if (col) cx += colMaxW + GAP * 1.5;
+      col = c;
+      cy = 0;
+      colMaxW = 0;
     }
     const { jobs, auto } = p;
     const pos = new Map<string, { x: number; y: number }>();
     for (const j of jobs) pos.set(j.id, layout?.nodes[nodeId(fk, j.id)] ?? auto.get(j.id)!);
     const w = Math.max(280, ...[...pos.values()].map((p) => p.x + NW + PAD));
     const h = Math.max(140, ...[...pos.values()].map((p) => p.y + NH + PAD));
-    const gp = layout?.groups[fk] ?? { x: cx, y: rowY[r] };
+    const gp = layout?.groups[fk] ?? { x: cx, y: cy };
     nodes.push({
       id: fk, type: "group", position: gp, selectable: false,
       data: { label: f.path, branch: f.branch, readonly: !writable.has(f.branch), entry, error: p.error, jobs: jobs.length } satisfies GroupNodeData,
       style: { width: w, height: h },
     });
-    cx += w + GAP;
-    rowMaxH = Math.max(rowMaxH, h);
+    cy += h + GAP;
+    colMaxW = Math.max(colMaxW, w);
     for (const j of jobs) {
       const id = nodeId(fk, j.id);
       nodes.push({ id, type: "job", parentId: fk, extent: "parent", position: pos.get(j.id)!, data: { job: j, fk, readonly, highlight: highlight.has(id) } satisfies JobNodeData, connectable: !readonly, deletable: !readonly });

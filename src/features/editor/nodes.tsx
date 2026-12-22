@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, Position, useReactFlow, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
-import { cn } from "@/lib/utils";
+import { cn, short } from "@/lib/utils";
+import { liveCls } from "./live";
 import type { GroupNodeData, JobNodeData } from "./model";
 
 const Badge = ({ children, warn }: { children: React.ReactNode; warn?: boolean }) => (
@@ -16,6 +17,7 @@ export function JobNode({ data, selected }: NodeProps<Node<JobNodeData>>) {
         selected ? "border-accent" : "border-border",
         data.highlight && "border-bad ring-2 ring-bad/40",
         data.readonly && "opacity-90",
+        liveCls(data.live),
       )}
     >
       <Handle type="target" position={Position.Left} className="!bg-fg-muted !w-2 !h-2" isConnectable={!data.readonly} />
@@ -37,12 +39,17 @@ export function JobNode({ data, selected }: NodeProps<Node<JobNodeData>>) {
 
 export function GroupNode({ data }: NodeProps<Node<GroupNodeData>>) {
   return (
-    <div className={cn("w-full h-full rounded-lg border", data.readonly || data.entry ? "border-dashed border-border bg-bg-inset/60" : "border-border bg-bg/60")}>
+    <div className={cn("w-full h-full rounded-lg border", data.readonly || data.entry ? "border-dashed border-border bg-bg-inset/60" : "border-border bg-bg/60", liveCls(data.live))}>
       <Handle type="target" id="in" position={Position.Left} className="!opacity-0" isConnectable={false} />
       <div className="px-3 py-2 flex items-center gap-2 text-[12px] border-b border-border-soft">
         <span className={cn("rounded px-1.5 border text-[11px]", data.readonly ? "border-border text-fg-muted" : "border-accent/60 text-accent")}>{data.branch}</span>
         <span className="mono font-semibold truncate">{data.label}</span>
         {data.readonly ? <span className="text-fg-subtle shrink-0 whitespace-nowrap">read-only</span> : data.entry && <span className="text-fg-subtle shrink-0 whitespace-nowrap">entry point</span>}
+        {data.live?.run && (
+          <span className="ml-auto mono text-[11px] text-fg-muted shrink-0 whitespace-nowrap" title={data.live.run.head_sha}>
+            #{data.live.run.run_number} · {data.live.run.head_branch} · {short(data.live.run.head_sha, 7)}
+          </span>
+        )}
       </div>
       {data.error && <div className="px-3 py-2 text-[12px] text-bad">YAML error: {data.error}</div>}
       {!data.error && !data.jobs && <div className="px-3 py-2 text-[12px] text-fg-subtle">no jobs{!data.readonly && ": select this file and use + Job"}</div>}

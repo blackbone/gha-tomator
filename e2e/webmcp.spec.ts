@@ -210,6 +210,7 @@ test("editor forms: new_workflow and add_job expose their visible fields and sta
   await signedIn(page);
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto("/acme/app/editor");
+  await page.getByRole("button", { name: "Edit", exact: true }).click(); // DAG opens in View
   await page.getByRole("button", { name: "+ Workflow", exact: true }).click();
   const dlg = page.getByRole("dialog", { name: "New workflow" });
   const jobs = page.locator('[data-testid^="rf__node-ci:.github/workflows/build.yml#"]');

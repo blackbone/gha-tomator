@@ -105,7 +105,7 @@ const TOOLS: Tool[] = [
   { name: "get_file", description: "A file's text and blob SHA.", inputSchema: obj({ ...repo, path: str, ref: { ...str, description: "Branch, tag or SHA; default branch if omitted" } }, ["owner", "repo", "path"]), annotations: RO, run: (a, api) => get(api, `${r(a)}/file${qs({ path: a.path, ref: a.ref })}`) },
   {
     name: "get_ci_tree",
-    description: "All workflow files of the `ci`, default and `release` branches with their HEADs (`baseHead`, `heads`), as the CI editor loads them. Use the HEAD of the target branch as `baseHead` for publish.",
+    description: "All workflow files of the `ci`, default and `release` branches with their HEADs (`baseHead`, `heads`), as the DAG loads them. Use the HEAD of the target branch as `baseHead` for publish.",
     inputSchema: obj(repo, ["owner", "repo"]),
     annotations: RO,
     run: (a, api) => get(api, `${r(a)}/ci-tree`),

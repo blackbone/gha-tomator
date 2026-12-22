@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import type { Me } from "@/api/types";
@@ -50,9 +50,24 @@ describe("Header", () => {
     expect([img.getAttribute("width"), img.getAttribute("height")]).toEqual(["28", "28"]);
     // The wordmark hides on narrow screens; the link's own label keeps the name.
     expect(home.querySelector("span")!.className).toMatch(/\bhidden\b.*\bsm:inline\b/);
-    expect(screen.getByRole("link", { name: "Actions" }).getAttribute("href")).toBe("/acme/app/actions");
-    expect(screen.getByRole("link", { name: "CI editor" }).getAttribute("href")).toBe("/acme/app/editor");
+    // DAG first, then Actions; the tabs keep the header's branch selection
+    const nav = within(screen.getByRole("navigation"));
+    expect(nav.getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([["DAG", "/acme/app/editor"], ["Actions", "/acme/app/actions"]]);
     expect(screen.getByRole("link", { name: "Source on GitHub" })).toBeTruthy();
+  });
+});
+
+describe("Header branch selector", () => {
+  it("offers All branches (default) and the repo's branches, and carries the choice into the tabs", async () => {
+    m.api.mockImplementation((path: string) => Promise.resolve(path.endsWith("/branches") ? [{ name: "main", sha: "a", protected: false }, { name: "dev", sha: "b", protected: false }] : null));
+    route("/:owner/:repo", <Layout />, "/acme/app/actions");
+    const select = screen.getByRole("combobox", { name: "Branch" }) as HTMLSelectElement;
+    expect(select.value).toBe("");
+    await screen.findByRole("option", { name: "dev" });
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["All branches", "main", "dev"]);
+    fireEvent.change(select, { target: { value: "dev" } });
+    expect(screen.getByRole("link", { name: "DAG" }).getAttribute("href")).toBe("/acme/app/editor?branch=dev");
+    expect(screen.getByRole("link", { name: "Actions" }).getAttribute("href")).toBe("/acme/app/actions?branch=dev");
   });
 });
 
