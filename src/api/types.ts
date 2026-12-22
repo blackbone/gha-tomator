@@ -51,3 +51,5 @@ export type RunDetailPatch = Partial<RunDetail>;
 export type ActionHit = { repo: string; name: string; description: string; verified: boolean; stars: number | null; url: string };
 export type ActionInput = { key: string; required: boolean; default?: string; description?: string };
 export type ActionInfo = { repo: string; path: string; ref: string; version: string; tags: string[]; name?: string; description?: string; inputs: ActionInput[] };
+/** Source text of an external `uses` (worker `GET /api/uses`): a reusable workflow file or an action's metadata file. */
+export type UsesSource = { kind: "workflow" | "action"; path: string; ref: string; text: string };

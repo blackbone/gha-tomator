@@ -9,7 +9,7 @@ import { GithubIcon, useMe } from "./auth";
 
 export const installUrl = (slug: string | null | undefined) => (slug ? `https://github.com/apps/${slug}/installations/new` : "https://github.com/settings/installations");
 
-export const useInstallations = (opts?: { refetchOnMount?: boolean }) => useQuery({ queryKey: ["installations"], queryFn: () => api<{ total: number; installations: Installation[]; sso_partial?: string[] }>("/api/installations"), ...opts });
+export const useInstallations = (opts?: { refetchOnMount?: boolean; enabled?: boolean }) => useQuery({ queryKey: ["installations"], queryFn: () => api<{ total: number; installations: Installation[]; sso_partial?: string[] }>("/api/installations"), ...opts });
 
 /** `/install`: no installation visible to the user yet. Returns to `/` as soon as one shows up. */
 export function Install() {

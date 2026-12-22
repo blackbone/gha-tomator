@@ -7,7 +7,7 @@ import type { CiTree } from "@shared/schemas";
 import * as wf from "@shared/yaml/workflow";
 import { cycleIfConnect, cycleMessage } from "@shared/yaml/validate";
 import type { Conflict } from "./publish-lib";
-import { buildGraph, CI, fileKey, LAYOUT_PATH, layoutOf, nodeId, parseLayout, serializeLayout, splitNode, type Layout } from "./model";
+import { buildGraph, CI, fileKey, LAYOUT_PATH, layoutOf, nodeId, parseLayout, serializeLayout, splitNode, type Layout, type Level } from "./model";
 
 export type EditorState = {
   tree: CiTree | null;
@@ -26,6 +26,10 @@ export type EditorState = {
   restoredFromOlderBase: boolean;
   /** Unresolved rebase conflicts: Write stays blocked until the YAML tab changes the file or the user keeps their text. */
   conflicts: Conflict[];
+  /** Graph window breadcrumbs past the repo graph: opened external `uses`, deepest last (spec §6.3 item 11). */
+  external: Level[];
+  /** Selected node of the deepest external level. */
+  extNode?: string;
 };
 export type OpResult = { ok: true } | { ok: false; error: string; cycle?: string[] };
 /** `before` "" = new file; `after` null = deleted. */
@@ -76,7 +80,7 @@ function readSaved(key: string): Saved | null {
 export function createEditorStore({ owner, repo, canWrite }: { owner: string; repo: string; canWrite: boolean }) {
   const key = `gk:editor:${owner}/${repo}`;
   const listeners = new Set<() => void>();
-  let s: EditorState = { tree: null, original: {}, texts: {}, deleted: new Set(), positions: emptyLayout(), pinned: false, selection: {}, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false, conflicts: [] };
+  let s: EditorState = { tree: null, original: {}, texts: {}, deleted: new Set(), positions: emptyLayout(), pinned: false, selection: {}, highlight: NO_HIGHLIGHT, restoredFromOlderBase: false, conflicts: [], external: [] };
   /** HEAD of each branch the current edits are based on (older than the tree's after an older-base restore). */
   let editBase: Record<string, string | null> = {};
   let changedCache: { texts: Record<string, string>; deleted: Set<string>; positions: Layout; pinned: boolean; out: ChangedFile[] } | null = null;
@@ -383,6 +387,17 @@ export function createEditorStore({ owner, repo, canWrite }: { owner: string; re
     },
     select(selection: EditorState["selection"]) {
       set({ selection });
+    },
+    /** Open an external target one level deeper. */
+    openExternal(level: Level) {
+      set({ external: [...s.external, level], extNode: undefined });
+    },
+    /** Keep the first `depth` external levels (0: back to the repo graph). */
+    closeExternal(depth: number) {
+      if (depth < s.external.length) set({ external: s.external.slice(0, Math.max(0, depth)), extNode: undefined });
+    },
+    selectExternal(extNode?: string) {
+      set({ extNode });
     },
     clearError() {
       set({ error: undefined, highlight: NO_HIGHLIGHT });

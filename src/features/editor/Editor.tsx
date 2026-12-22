@@ -11,8 +11,9 @@ import { Alert, Button, Empty } from "@/components/ui";
 import { useBranchParam, useRepo, useRepoParams } from "@/features/repo";
 import { cn, plural } from "@/lib/utils";
 import { Canvas } from "./Canvas";
+import { ExternalCanvas, ExternalProps, GraphBar } from "./External";
 import { FileList } from "./FileList";
-import { CI, fileKey } from "./model";
+import { CI, ciPathsOf, fileKey } from "./model";
 import { Properties } from "./Properties";
 import { Publish } from "./Publish";
 import { NewWorkflow } from "./NewWorkflow";
@@ -90,6 +91,8 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
   const writable = useMemo(() => writableBranches(tree), [tree]);
   const [newWf, setNewWf] = useState<string | null>(null);
   const empty = tree.files.every((f) => deleted.has(fileKey(f)));
+  const ext = useEditor(store, (s) => s.external.length > 0);
+  const ctx = useMemo(() => ({ owner, repo, ciPaths: ciPathsOf(tree.files) }), [owner, repo, tree]);
 
   if (publishing) return <Publish store={store} owner={owner} repo={repo} base={base} canWrite={canWrite} />;
   return (
@@ -130,23 +133,40 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
         </aside>
         <div className="relative">
           <div role={edit ? "tabpanel" : undefined} id="editor-view" aria-labelledby={edit ? `editor-tab-${view}` : undefined} className="absolute inset-0">
-            {view === "graph" && empty ? (
-              <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-fg-muted">
-                <span>No workflows yet. Start with a reusable workflow in <span className="mono">{CI}</span>, then an entry point in <span className="mono">{tree.defaultBranch}</span> that calls it.</span>
-                {canEdit && (
-                  <div className="flex gap-2">
-                    <Button size="sm" onClick={() => setNewWf(CI)}>+ Workflow in {CI}</Button>
-                    {writable.has(tree.defaultBranch) && <Button size="sm" onClick={() => setNewWf(tree.defaultBranch)}>+ Entry point in {tree.defaultBranch}</Button>}
+            {view === "graph" ? (
+              <div className="h-full flex flex-col">
+                <GraphBar store={store} owner={owner} repo={repo} />
+                <div className="relative flex-1 min-h-0">
+                  {/* hidden, not unmounted, under an opened external target: the repo graph keeps its viewport and selection */}
+                  <div className={cn("absolute inset-0", ext && "invisible")}>
+                    {empty ? (
+                      <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-fg-muted">
+                        <span>No workflows yet. Start with a reusable workflow in <span className="mono">{CI}</span>, then an entry point in <span className="mono">{tree.defaultBranch}</span> that calls it.</span>
+                        {canEdit && (
+                          <div className="flex gap-2">
+                            <Button size="sm" onClick={() => setNewWf(CI)}>+ Workflow in {CI}</Button>
+                            {writable.has(tree.defaultBranch) && <Button size="sm" onClick={() => setNewWf(tree.defaultBranch)}>+ Entry point in {tree.defaultBranch}</Button>}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canEdit} view={edit ? undefined : { branch, onOpen: setRunsOf }} />
+                    )}
                   </div>
-                )}
+                  {ext && <div className="absolute inset-0"><ExternalCanvas store={store} ctx={ctx} branch={edit ? undefined : branch} /></div>}
+                </div>
               </div>
-            ) : view === "graph" ? <Canvas store={store} tree={tree} owner={owner} repo={repo} canWrite={canEdit} view={edit ? undefined : { branch, onOpen: setRunsOf }} /> : <Suspense fallback={<Empty>Loading YAML…</Empty>}><YamlPane store={store} canWrite={canWrite} /></Suspense>}
+            ) : (
+              <Suspense fallback={<Empty>Loading YAML…</Empty>}><YamlPane store={store} canWrite={canWrite} /></Suspense>
+            )}
           </div>
           <ErrorBanner store={store} />
         </div>
-        <aside aria-label={edit ? "Properties" : "Runs"} className="hidden xl:block border-l border-border-soft bg-bg-inset overflow-y-auto">
-          {edit ? (
-            <Properties store={store} canWrite={canWrite} owner={owner} repo={repo} onDelete={(id) => confirmDeleteJobs(store, [id])} />
+        <aside aria-label={edit || (ext && view === "graph") ? "Properties" : "Runs"} className="hidden xl:block border-l border-border-soft bg-bg-inset overflow-y-auto">
+          {ext && view === "graph" ? (
+            <ExternalProps store={store} ctx={ctx} />
+          ) : edit ? (
+            <Properties store={store} canWrite={canWrite} owner={owner} repo={repo} repoCtx={ctx} onDelete={(id) => confirmDeleteJobs(store, [id])} />
           ) : (
             <RunsPanel owner={owner} repo={repo} workflows={runsOf} branch={branch} />
           )}

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, Position, useReactFlow, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import { cn, short } from "@/lib/utils";
 import { liveCls } from "./live";
-import type { GroupNodeData, JobNodeData } from "./model";
+import type { GroupNodeData, JobNodeData, StepNodeData } from "./model";
 
 const Badge = ({ children, warn }: { children: React.ReactNode; warn?: boolean }) => (
   <span className={cn("text-[10px] px-1.5 rounded border", warn ? "border-warn/60 text-warn" : "border-border text-fg-muted")}>{children}</span>
@@ -51,13 +51,27 @@ export function GroupNode({ data }: NodeProps<Node<GroupNodeData>>) {
           </span>
         )}
       </div>
+      {data.info && <div className="px-3 h-6 leading-6 mono text-[11px] text-fg-muted truncate border-b border-border-soft" title={data.info}>{data.info}</div>}
       {data.error && <div className="px-3 py-2 text-[12px] text-bad">YAML error: {data.error}</div>}
       {!data.error && !data.jobs && <div className="px-3 py-2 text-[12px] text-fg-subtle">no jobs{!data.readonly && ": select this file and use + Job"}</div>}
     </div>
   );
 }
 
-export const nodeTypes = { job: JobNode, group: GroupNode };
+/** Composite action step (name or id, `uses` or the first `run` line, `if` badge) or a JavaScript/Docker action. */
+export function StepNode({ data, selected }: NodeProps<Node<StepNodeData>>) {
+  return (
+    <div className={cn("w-[220px] h-[72px] rounded-md border bg-panel px-2.5 py-1.5 flex flex-col gap-0.5 text-left", selected ? "border-accent" : "border-border", liveCls(data.live))}>
+      <Handle type="target" position={Position.Left} className="!bg-fg-muted !w-2 !h-2" isConnectable={false} />
+      <span className="mono text-[12px] font-semibold truncate">{data.title}</span>
+      <span className="mono text-[11px] text-fg-muted truncate" title={data.sub}>{data.sub || "—"}</span>
+      <div className="flex gap-1 flex-wrap">{data.if && <Badge>if</Badge>}</div>
+      <Handle type="source" position={Position.Right} className="!bg-fg-muted !w-2 !h-2" isConnectable={false} />
+    </div>
+  );
+}
+
+export const nodeTypes = { job: JobNode, group: GroupNode, step: StepNode };
 
 /** Editable `needs` arrow (model.ts uses this type only for deletable edges): × at the midpoint on hover/selection deletes it through the canvas' `onBeforeDelete`. */
 export function NeedsEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, markerEnd, selected }: EdgeProps) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Job, Run } from "@/api/types";
-import { liveCls, liveState, mergeStates, workflowsOf } from "./live";
-import { buildGraph } from "./model";
+import { externalLive, liveCls, liveState, mergeStates, workflowsOf } from "./live";
+import { buildExternal, buildGraph } from "./model";
 
 const st = (status: string, conclusion: string | null = null) => ({ status, conclusion }) as Pick<Job, "status" | "conclusion">;
 
@@ -70,5 +70,26 @@ describe("liveState", () => {
     expect(workflowsOf(g.nodes, g.edges, B)).toEqual(["a.yml", "b.yml"]);
     expect(workflowsOf(g.nodes, g.edges, "master:.github/workflows/b.yml")).toEqual(["b.yml"]);
     expect(workflowsOf(g.nodes, g.edges, "ci:.github/workflows/lonely.yml")).toEqual([]);
+  });
+});
+
+describe("externalLive", () => {
+  const job = (name: string, status: string, conclusion: string | null, steps: { name: string; status: string; conclusion: string | null }[] = []) => ({ name, status, conclusion, steps }) as unknown as Job;
+  const run = { id: 9 } as Run;
+  const jobs = [job("call", "completed", "failure"), job("call / a", "completed", "success"), job("call / b (1)", "completed", "failure"), job("lint", "in_progress", null, [{ name: "Run o/r@v1", status: "in_progress", conclusion: null }])];
+  it("takes `<caller> / <called>` jobs of a reusable workflow and the caller job for its frame", () => {
+    const g = buildExternal({ kind: "workflow", path: ".github/workflows/x.yml", ref: "v1", text: "on: workflow_call\njobs:\n  a:\n    runs-on: x\n  b:\n    runs-on: x\n  c:\n    runs-on: x\n" }, "o/r/.github/workflows/x.yml@v1");
+    const l = externalLive(g.nodes, { workflow: "main.yml", job: "call" }, { run, jobs });
+    expect(l.get("ext")).toMatchObject({ tone: "bad", run });
+    expect(l.get("ext#a")).toMatchObject({ tone: "ok" });
+    expect(l.get("ext#b")).toMatchObject({ tone: "bad" });
+    expect(l.has("ext#c")).toBe(false);
+  });
+  it("gives an action's frame and nodes the calling step's status", () => {
+    const g = buildExternal({ kind: "action", path: "action.yml", ref: "v1", text: "runs:\n  using: node20\n  main: i.js\n" }, "o/r@v1");
+    const l = externalLive(g.nodes, { workflow: "main.yml", job: "lint", step: "Run o/r@v1" }, { run, jobs });
+    expect(l.get("ext")).toMatchObject({ tone: "warn", pulse: true });
+    expect(l.get("ext#0")).toMatchObject({ tone: "warn", pulse: true });
+    expect(externalLive(g.nodes, { workflow: "main.yml", job: "lint", step: "other" }, { run, jobs }).size).toBe(0);
   });
 });
