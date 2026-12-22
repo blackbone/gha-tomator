@@ -83,3 +83,39 @@ describe("GET /actions/search", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("GET /uses", () => {
+  const RAW = "application/vnd.github.raw+json";
+  it("reads a reusable workflow file", async () => {
+    const calls = mockGitHub({ [`GET ${API}/repos/o/r/contents/.github/workflows/b.yml?ref=v1`]: () => new Response("jobs: {}\n") });
+    const r = await get("/api/uses?uses=o/r/.github/workflows/b.yml@v1");
+    expect(await r.json()).toEqual({ kind: "workflow", path: ".github/workflows/b.yml", ref: "v1", text: "jobs: {}\n" });
+    expect(calls[0]!.headers.get("accept")).toBe(RAW);
+  });
+  it("reads action.yml of an action", async () => {
+    mockGitHub({ [`GET ${API}/repos/actions/checkout/contents/action.yml?ref=v4`]: () => new Response("runs:\n  using: node20\n") });
+    expect(await (await get("/api/uses?uses=actions/checkout@v4")).json()).toEqual({ kind: "action", path: "action.yml", ref: "v4", text: "runs:\n  using: node20\n" });
+  });
+  it("falls back to action.yaml in a sub path", async () => {
+    mockGitHub({
+      [`GET ${API}/repos/o/r/contents/sub/action.yml?ref=main`]: () => Response.json({ message: "Not Found" }, { status: 404 }),
+      [`GET ${API}/repos/o/r/contents/sub/action.yaml?ref=main`]: () => new Response("runs:\n  using: composite\n"),
+    });
+    expect(await (await get("/api/uses?uses=o/r/sub@main")).json()).toMatchObject({ kind: "action", path: "sub/action.yaml" });
+  });
+  it("requires a ref", async () => {
+    const calls = mockGitHub({});
+    expect((await get("/api/uses?uses=o/r")).status).toBe(400);
+    expect((await get("/api/uses?uses=./x@v1")).status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+  it("passes 404 and 403 through", async () => {
+    mockGitHub({
+      [`GET ${API}/repos/o/r/contents/action.yml?ref=v1`]: () => Response.json({ message: "Not Found" }, { status: 404 }),
+      [`GET ${API}/repos/o/r/contents/action.yaml?ref=v1`]: () => Response.json({ message: "Not Found" }, { status: 404 }),
+      [`GET ${API}/repos/o/x/contents/.github/workflows/a.yml?ref=v1`]: () => Response.json({ message: "Forbidden" }, { status: 403 }),
+    });
+    expect((await get("/api/uses?uses=o/r@v1")).status).toBe(404);
+    expect((await get("/api/uses?uses=o/x/.github/workflows/a.yml@v1")).status).toBe(403);
+  });
+});

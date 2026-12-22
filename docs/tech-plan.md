@@ -114,6 +114,7 @@ All responses `Cache-Control: private, no-store`. Inputs validated with Zod. `:o
 | `POST /api/r/:o/:r/ci-branch` | REST `git/trees` (empty `.github/workflows/.gitkeep`) → `git/commits` (`parents: []`) → `git/refs` `refs/heads/ci` | orphan `ci`; an existing ref is success |
 | `POST /api/r/:o/:r/publish` | GraphQL `createCommitOnBranch` (+ REST `git/refs`, `pulls` for PR) | see §8 |
 | `GET /api/r/:o/:r/jobs/:id/log?tail=` | `.../actions/jobs/{id}/logs` (redirect) | last `tail` bytes (≤ 256 KB) of the plain-text log |
+| `GET /api/uses?uses=owner/repo[/path]@ref` | `GET /repos/{o}/{r}/contents/{path}?ref=` (raw) | external `uses` source for the read-only graph: a `.github/workflows/*.y(a)ml` path is that file, else `{path}/action.yml`, then `action.yaml`; `{kind, path, ref, text}`; no `@ref` → 400; GitHub 404/403 passed through |
 
 ETag: the client keeps ETags per request path, with the body they belong to, in memory and sends `If-None-Match`. The Worker forwards the header to GitHub and passes the 304 back. A 304 doesn't count against the primary rate limit.
 

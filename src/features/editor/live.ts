@@ -7,7 +7,7 @@ import { statusOf, type Tone } from "@/components/status";
 import { POLL } from "@/features/actions/tools";
 import { every } from "@/lib/poll";
 import { cn } from "@/lib/utils";
-import { fileName, splitNode, type GroupNodeData, type JobNodeData } from "./model";
+import { EXT, fileName, splitNode, type GroupNodeData, type JobNodeData, type Scope } from "./model";
 
 /** View state of a frame or job: its run status tone; `pulse` only while running; `run` for frames. */
 export type Live = { tone: Tone; pulse: boolean; run?: Run };
@@ -73,6 +73,23 @@ export function liveState(nodes: Node[], edges: Edge[], last: Map<string, LastRu
     const c = n.parentId && calls.get(n.parentId);
     const s = c && mergeStates(c.r.jobs.filter((j) => j.name === `${c.caller} / ${nameOf(n)}` || j.name.startsWith(`${c.caller} / ${nameOf(n)} (`)));
     if (s) out.set(n.id, liveOf(s));
+  }
+  return out;
+}
+
+/**
+ * Live state of an external level (spec §6.3 item 11) from the last run of its calling entry workflow, as GitHub shows it:
+ * a reusable workflow's frame takes the calling job, its jobs `<scope job> / <job>`; an action (`scope.step`) has no inner
+ * statuses, so its frame and nodes take the calling step.
+ */
+export function externalLive(nodes: Node[], scope: Scope, last: LastRun): Map<string, Live> {
+  const out = new Map<string, Live>();
+  const callers = jobsNamed(last.jobs, scope.job);
+  const step = scope.step && mergeStates(callers.flatMap((j) => j.steps.filter((s) => s.name === scope.step)));
+  for (const n of nodes) {
+    const run = n.id === EXT ? last.run : undefined;
+    const s = scope.step ? step : n.id === EXT ? mergeStates(callers) : n.type === "job" ? mergeStates(jobsNamed(last.jobs, `${scope.job} / ${nameOf(n)}`)) : undefined;
+    if (s) out.set(n.id, liveOf(s, run));
   }
   return out;
 }

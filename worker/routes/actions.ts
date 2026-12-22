@@ -3,15 +3,10 @@ import { parse } from "yaml";
 import type { HonoEnv } from "../env";
 import { gh, ghFetch, ghError } from "../gh";
 import { botHeaders } from "../web-bot-auth";
-import type { ActionHit, ActionInfo } from "../../src/api/types";
+import { inputList, splitAction } from "../../shared/uses";
+import type { ActionHit, ActionInfo, UsesSource } from "../../src/api/types";
 
-
-/** `owner/repo[/sub/path][@ref]` of a step's `uses`; null for local (`./x`) and `docker://` actions. */
-export function splitAction(uses: string) {
-  const m = /^([A-Za-z0-9][\w-]*)\/([\w.-]+)((?:\/[\w.-]+)*)(?:@([\w./-]+))?$/.exec(uses.trim());
-  if (!m || [m[2], ...m[3]!.split("/").slice(1)].some((x) => x === "." || x === "..")) return null;
-  return { owner: m[1]!, repo: m[2]!, path: m[3]!.slice(1), ref: m[4] };
-}
+export { splitAction };
 
 /** Major tag (`v4`) when the repo has one for the latest release (`v4.2.2`), else the release tag itself. */
 export function pickVersion(latest: string | undefined, tags: string[]) {
@@ -28,16 +23,10 @@ export function inputsOf(text: string): Pick<ActionInfo, "name" | "description" 
   } catch {
     return { inputs: [] };
   }
-  const ins = y?.inputs && typeof y.inputs === "object" ? y.inputs : {};
   return {
     name: typeof y?.name === "string" ? y.name : undefined,
     description: typeof y?.description === "string" ? y.description : undefined,
-    inputs: Object.entries<any>(ins).map(([key, v]) => ({
-      key,
-      required: v?.required === true || v?.required === "true",
-      ...(v?.default !== undefined && v?.default !== null && { default: String(v.default) }),
-      ...(typeof v?.description === "string" && { description: v.description.trim() }),
-    })),
+    inputs: inputList(y?.inputs),
   };
 }
 
@@ -84,5 +73,23 @@ export const actions = new Hono<HonoEnv>()
       if (r.status !== 404) throw await ghError(r);
     }
     const out: ActionInfo = { repo: `${a.owner}/${a.repo}`, path: a.path, ref, version, tags: names.slice(0, 30), ...meta };
+    return c.json(out);
+  })
+  /**
+   * Source of an external `uses` for the read-only graph (spec §6.3 item 11): a `.github/workflows/*.y(a)ml` path is
+   * that file, anything else is `{path}/action.yml`, then `action.yaml`. `?uses=owner/repo[/path]@ref`, ref required.
+   */
+  .get("/uses", async (c) => {
+    const a = splitAction(c.req.query("uses") ?? "");
+    if (!a?.ref) return c.json({ error: "bad uses", message: "expected owner/repo[/path]@ref" }, 400);
+    const workflow = /^\.github\/workflows\/[^/]+\.ya?ml$/.test(a.path);
+    const files = workflow ? [a.path] : ["action.yml", "action.yaml"].map((f) => (a.path ? `${a.path}/${f}` : f));
+    let r: Response | undefined, path = "";
+    for (path of files) {
+      r = await ghFetch(c, `/repos/${a.owner}/${a.repo}/contents/${path}?ref=${encodeURIComponent(a.ref)}`, { headers: { Accept: "application/vnd.github.raw+json" } });
+      if (r.status !== 404) break;
+    }
+    if (!r!.ok) throw await ghError(r!);
+    const out: UsesSource = { kind: workflow ? "workflow" : "action", path, ref: a.ref, text: await r!.text() };
     return c.json(out);
   });

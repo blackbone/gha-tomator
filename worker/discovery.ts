@@ -37,6 +37,7 @@ function build() {
     "/api/installations/{id}/repos": { get: op("Repositories of an installation, with the user's permissions", [param("id", "path", "Installation id", ID), param("page", "query", "Page", ID), param("per_page", "query", "Page size (default 30)", ID)]) },
     "/api/actions/search": { get: op("Search GitHub Marketplace actions", [param("q", "query", "At least 2 characters")], { responses: err("502") }) },
     "/api/actions/info": { get: op("Version, tags and inputs of an action", [param("uses", "query", "owner/repo[/path][@ref]", undefined, true)], { responses: err("400") }) },
+    "/api/uses": { get: op("Source text of a reusable workflow or action (action.yml, then action.yaml) at a ref", [param("uses", "query", "owner/repo[/path]@ref", undefined, true)], { responses: { ...err("400"), "403": { description: "No access" }, "404": { description: "Not found" } } }) },
     [r("")]: { get: op("Repository, default branch and the user's permissions", REPO) },
     [r("/branches")]: { get: op("Branches", REPO) },
     [r("/runs")]: {

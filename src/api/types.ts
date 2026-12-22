@@ -1,3 +1,6 @@
+import type { ActionInput } from "@shared/uses";
+
+export type { ActionInput };
 export type Perms = { admin: boolean; maintain?: boolean; push: boolean; triage?: boolean; pull: boolean };
 export type Me = { login: string; id: number; name: string | null; avatar_url: string; appSlug: string | null };
 export type Installation = { id: number; account: { id: number; login: string; type: "User" | "Organization"; avatar_url: string }; repository_selection: string; html_url: string };
@@ -49,5 +52,6 @@ export type RunDetailPatch = Partial<RunDetail>;
 
 /** Action catalog search hit and `uses` details (worker/routes/actions.ts). */
 export type ActionHit = { repo: string; name: string; description: string; verified: boolean; stars: number | null; url: string };
-export type ActionInput = { key: string; required: boolean; default?: string; description?: string };
 export type ActionInfo = { repo: string; path: string; ref: string; version: string; tags: string[]; name?: string; description?: string; inputs: ActionInput[] };
+/** Source text of an external `uses` (worker `GET /api/uses`): a reusable workflow file or an action's metadata file. */
+export type UsesSource = { kind: "workflow" | "action"; path: string; ref: string; text: string };

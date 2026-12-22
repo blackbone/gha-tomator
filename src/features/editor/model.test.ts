@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CiFile } from "@shared/schemas";
-import { buildGraph, fileLayout, type GroupNodeData, type JobNodeData, type Layout } from "./model";
+import { buildExternal, buildGraph, externalUses, fileLayout, nestedScope, parseAction, repoJobScope, type GroupNodeData, type JobNodeData, type Layout } from "./model";
 
 const BUILD = `on: workflow_call
 jobs:
@@ -98,5 +98,48 @@ describe("buildGraph", () => {
     expect((node(b, `${B}#lint`).data as JobNodeData).job).toBe((node(a, `${B}#lint`).data as JobNodeData).job);
     expect(fileLayout(BUILD)).toBe(fileLayout(BUILD));
     expect(fileLayout(BUILD + "\n")).not.toBe(fileLayout(BUILD));
+  });
+});
+
+describe("external uses", () => {
+  const ci = new Set([".github/workflows/build.yml"]);
+  it("opens owner/repo[/path]@ref that is not an own ci file", () => {
+    expect(externalUses("acme/app/.github/workflows/build.yml@ci", "acme", "app", ci)).toBeNull();
+    expect(externalUses("acme/app/.github/workflows/build.yml@v1", "acme", "app", ci)).toMatchObject({ ref: "v1" });
+    expect(externalUses("o/r/sub@v2", "acme", "app", ci)).toMatchObject({ owner: "o", repo: "r", path: "sub", ref: "v2" });
+    for (const u of ["./local", "docker://alpine", "o/r", "o/r@${{ x }}", undefined]) expect(externalUses(u, "acme", "app", ci)).toBeNull();
+  });
+
+  it("scopes repo jobs and steps as GitHub names them in runs", () => {
+    const texts = { [B]: BUILD, [E]: ENTRY };
+    const lint = fileLayout(BUILD).jobs[0]!;
+    const call = fileLayout(ENTRY).jobs[0]!;
+    expect(repoJobScope(texts, "acme", "app", E, call)).toEqual({ workflow: "main.yml", job: "call" });
+    expect(repoJobScope(texts, "acme", "app", B, lint, { uses: "o/r@v1" })).toEqual({ workflow: "main.yml", job: "call / lint", step: "Run o/r@v1" });
+    expect(repoJobScope({ [B]: BUILD }, "acme", "app", B, lint)).toBeUndefined();
+    const s = { workflow: "main.yml", job: "call" };
+    expect(nestedScope(s, lint)).toEqual({ workflow: "main.yml", job: "call / lint" });
+    expect(nestedScope(s, lint, { name: "Go", uses: "o/r@v1" })).toEqual({ workflow: "main.yml", job: "call / lint", step: "Go" });
+    // inside an action: the calling step stays
+    expect(nestedScope({ ...s, step: "Go" }, null, { uses: "o/x@v1" })).toEqual({ ...s, step: "Go" });
+    expect(nestedScope(undefined, lint)).toBeUndefined();
+  });
+
+  it("builds a reusable workflow graph read-only with inputs and outputs in the frame", () => {
+    const text = "on:\n  workflow_call:\n    inputs:\n      t: { required: true, default: 1 }\n    outputs:\n      o: { value: x }\n" + BUILD.slice(BUILD.indexOf("jobs:"));
+    const g = buildExternal({ kind: "workflow", path: ".github/workflows/b.yml", ref: "v1", text }, "o/r/.github/workflows/b.yml@v1");
+    expect(g.nodes.map((n) => n.id)).toEqual(["ext", "ext#lint", "ext#test"]);
+    expect(g.nodes[0]!.data).toMatchObject({ label: "o/r/.github/workflows/b.yml", branch: "v1", readonly: true, info: "inputs: t*=1 · outputs: o" });
+    expect(g.nodes.every((n) => n.draggable === false)).toBe(true);
+    expect(g.edges.map((e) => [e.source, e.target, e.deletable])).toEqual([["ext#lint", "ext#test", false]]);
+  });
+
+  it("builds a single node for a Docker action and reports bad YAML", () => {
+    const g = buildExternal({ kind: "action", path: "action.yml", ref: "v1", text: "runs:\n  using: docker\n  image: Dockerfile\n" }, "o/r@v1");
+    expect(g.nodes.map((n) => [n.id, n.type])).toEqual([["ext", "group"], ["ext#0", "step"]]);
+    expect(g.nodes[1]!.data).toMatchObject({ title: "docker", sub: "Dockerfile", step: null });
+    expect(parseAction("runs: [").error).toBeTruthy();
+    expect(parseAction("name: x\n").error).toBe("no runs.using");
+    expect(buildExternal({ kind: "action", path: "action.yml", ref: "v1", text: "runs: [" }, "o/r@v1").nodes[0]!.data).toMatchObject({ jobs: 0, error: expect.any(String) });
   });
 });

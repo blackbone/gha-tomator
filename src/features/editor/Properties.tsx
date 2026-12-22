@@ -4,7 +4,8 @@ import { Button, Input } from "@/components/ui";
 import { plural } from "@/lib/utils";
 import { validateWorkflow } from "@shared/yaml/validate";
 import { callRef, getComment, parseUses, parseWorkflow, type EditField, type JobInfo } from "@shared/yaml/workflow";
-import { CI, fileKey, fileLayout, fileName, nodeId, splitNode } from "./model";
+import { CI, fileKey, fileLayout, fileName, nodeId, repoJobScope, splitNode } from "./model";
+import { OpenAsGraph, type RepoCtx } from "./External";
 import { blockReason, commitDraft, fieldsOf, readonlyFacts, splitFileKey } from "./properties-lib";
 import { useEditor, writableBranches, type EditorStore } from "./store";
 import { normalizeOn, runNameMissing, Triggers } from "./Triggers";
@@ -15,7 +16,7 @@ import { caption, Comment, IconX, KV, moved, show, Small, Txt } from "./widgets"
  * Right column of the editor (spec §6.4): the selected job (fields, needs, with/secrets or env/steps),
  * or the selected file (name, run-name, triggers, inputs, delete). `onDelete` is the toolbar's "Delete job" action.
  */
-export function Properties({ store, canWrite, onDelete, owner = "", repo = "" }: { store: EditorStore; canWrite: boolean; onDelete: (id: string) => void; owner?: string; repo?: string }) {
+export function Properties({ store, canWrite, onDelete, owner = "", repo = "", repoCtx }: { store: EditorStore; canWrite: boolean; onDelete: (id: string) => void; owner?: string; repo?: string; repoCtx?: RepoCtx }) {
   const selection = useEditor(store, (s) => s.selection);
   const tree = useEditor(store, (s) => s.tree);
   const texts = useEditor(store, (s) => s.texts);
@@ -57,6 +58,7 @@ export function Properties({ store, canWrite, onDelete, owner = "", repo = "" }:
         {fieldsOf(job).map(({ field, value }) => (
           <Field key={field} id={id} field={field} value={value(job) ?? ""} blocked={blockReason(job, field, ctx)} store={store} list={field === "uses" ? "ci-refs" : undefined} />
         ))}
+        {repoCtx && <OpenAsGraph store={store} uses={job.uses} scope={() => repoJobScope(texts, owner, repo, fk, job)} ctx={repoCtx} />}
         <datalist id="ci-refs">{refs.map((r) => <option key={r} value={r} />)}</datalist>
         <div className="flex flex-col gap-1.5">
           <span className={caption}>needs (arrows on canvas)</span>
@@ -98,6 +100,7 @@ export function Properties({ store, canWrite, onDelete, owner = "", repo = "" }:
               onChange={(v) => store.setJobBlock(id, "steps", v)}
               comment={(i) => getComment(text, ["jobs", job.id, "steps", i])}
               setComment={(i, v) => store.setComment(fk, ["jobs", job.id, "steps", i], v)}
+              open={repoCtx && ((s) => <OpenAsGraph store={store} uses={s.uses} scope={() => repoJobScope(texts, owner, repo, fk, job, s)} ctx={repoCtx} />)}
             />
           </>
         )}
@@ -189,7 +192,7 @@ function Field({ id, field, value, blocked, store, list }: { id: string; field: 
 type Step = Record<string, unknown>;
 
 /** Steps list: name + run (multi-line) or uses + with; add (run / uses), delete, reorder. Other step keys are kept. */
-function Steps({ job, disabled, onChange, comment, setComment }: { job: JobInfo; disabled: boolean; onChange: (steps: Step[]) => void; comment: (i: number) => string | null; setComment: (i: number, v: string) => void }) {
+function Steps({ job, disabled, onChange, comment, setComment, open }: { job: JobInfo; disabled: boolean; onChange: (steps: Step[]) => void; comment: (i: number) => string | null; setComment: (i: number, v: string) => void; open?: (s: Step) => React.ReactNode }) {
   const steps = job.stepList ?? [];
   const put = (i: number, k: string, v: unknown) =>
     onChange(steps.map((s, j) => (j !== i ? s : Object.fromEntries(Object.entries({ ...s, [k]: v }).filter(([, x]) => x !== undefined && x !== "")))));
@@ -210,6 +213,7 @@ function Steps({ job, disabled, onChange, comment, setComment }: { job: JobInfo;
           {"uses" in s ? (
             <>
               <UsesStep n={i + 1} step={s} disabled={disabled} onChange={(v) => onChange(steps.map((x, j) => (j === i ? v : x)))} />
+              {open?.(s)}
             </>
           ) : (
             <Txt multiline aria-label={`step ${i + 1} run`} placeholder="run" value={show(s.run)} disabled={disabled} onCommit={(v) => put(i, "run", v)} />
