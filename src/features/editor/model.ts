@@ -2,7 +2,7 @@ import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import { parse } from "yaml";
 import type { CiFile } from "@shared/schemas";
-import { splitAction } from "@shared/uses";
+import { inputList, splitAction, type ActionInput } from "@shared/uses";
 import { parseUses, parseWorkflow, type JobInfo } from "@shared/yaml/workflow";
 import type { UsesSource } from "@/api/types";
 import type { Live } from "./live";
@@ -181,15 +181,9 @@ export function repoJobScope(texts: Record<string, string>, owner: string, repo:
 export const nestedScope = (s: Scope | undefined, job: JobInfo | null, step?: Record<string, unknown>): Scope | undefined =>
   !s ? undefined : s.step || !job ? s : { workflow: s.workflow, job: `${s.job} / ${jobName(job)}`, ...(step && { step: stepName(step) }) };
 
-type Input = { key: string; required: boolean; default?: string };
-export type ActionMeta = { name?: string; description?: string; using?: string; main?: string; image?: string; steps: Record<string, unknown>[]; inputs: Input[]; outputs: string[]; error?: string };
+export type ActionMeta = { name?: string; description?: string; using?: string; main?: string; image?: string; steps: Record<string, unknown>[]; inputs: ActionInput[]; outputs: string[]; error?: string };
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
-const inputList = (ins: unknown): Input[] =>
-  Object.entries(obj(ins)).map(([key, v]) => {
-    const d = obj(v).default;
-    return { key, required: obj(v).required === true || obj(v).required === "true", ...(d !== undefined && d !== null && { default: String(d) }) };
-  });
 
 const actionCache = new Map<string, ActionMeta>();
 /** `action.yml` fields the graph shows; bad YAML gives `error`. Cached by text. */
@@ -219,7 +213,7 @@ export function callIO(on: unknown) {
   return { inputs: inputList(call.inputs), outputs: Object.keys(obj(call.outputs)) };
 }
 
-const ioLine = ({ inputs, outputs }: { inputs: Input[]; outputs: string[] }) =>
+const ioLine = ({ inputs, outputs }: { inputs: ActionInput[]; outputs: string[] }) =>
   [
     inputs.length && `inputs: ${inputs.map((i) => `${i.key}${i.required ? "*" : ""}${i.default !== undefined ? `=${i.default}` : ""}`).join(", ")}`,
     outputs.length && `outputs: ${outputs.join(", ")}`,

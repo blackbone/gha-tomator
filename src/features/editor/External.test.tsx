@@ -166,6 +166,28 @@ describe("A20: external uses as read-only graphs", () => {
     expect(m.repo!.deleteKeyCode).not.toBeNull();
   });
 
+  it("has no toolbar edits over an external graph; a file in the list returns to the repo graph; Esc in a dialog stays there", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await vi.waitFor(() => expect(m.repo?.deleteKeyCode).not.toBeNull());
+    act(() => m.repo!.onNodeClick({}, repoNode(`${E}#ext`)));
+    expect(screen.getByRole("button", { name: "Auto layout" })).toBeTruthy();
+    await dbl(m.repo, repoNode(`${E}#ext`));
+    await waitExt("ext#a");
+    for (const name of ["Delete job", "+ Job", "Auto layout"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    // Esc inside a dialog closes the dialog only
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.append(document.createElement("button"));
+    document.body.append(dialog);
+    act(() => void dialog.firstChild!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    dialog.remove();
+    expect(crumbs()).toHaveLength(2);
+    fireEvent.click(screen.getByTitle("ci:.github/workflows/build.yml"));
+    expect(crumbs()).toEqual(["acme/app"]);
+    expect(screen.getByRole("button", { name: "Auto layout" })).toBeTruthy();
+  });
+
   it("opens a composite action from a step in the properties panel: steps in order", async () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));

@@ -110,7 +110,7 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
           </Alert>
         </div>
       )}
-      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={() => navigate("publish")} view={view} onView={setView} mode={mode} onMode={setMode} owner={owner} repo={repo} onNewWorkflow={() => setNewWf(CI)} />
+      <TopBar store={store} files={tree.files} canWrite={canWrite} baseHead={tree.baseHead!} changed={changed} onPublish={() => navigate("publish")} view={view} onView={setView} mode={mode} onMode={setMode} owner={owner} repo={repo} onNewWorkflow={() => setNewWf(CI)} external={ext && view === "graph"} />
       {newWf && <NewWorkflow store={store} owner={owner} repo={repo} branch={newWf} onClose={() => setNewWf(null)} />}
       <div className="flex-1 min-h-[480px] grid grid-cols-1 md:grid-cols-[220px_1fr] xl:grid-cols-[220px_1fr_280px]">
         <aside className="hidden md:block border-r border-border-soft bg-bg-inset overflow-y-auto">
@@ -126,6 +126,7 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
             onAdd={setNewWf}
             onRestore={(fk) => store.restoreFile(fk)}
             onGo={(fk) => {
+              store.closeExternal(0);
               store.select({ fileKey: fk });
               if (view === "graph") void fitView({ nodes: [{ id: fk }], padding: 0.2 });
             }}
@@ -176,7 +177,8 @@ function Workspace({ tree: initial, owner, repo, base, canWrite }: { tree: CiTre
   );
 }
 
-function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, onView, mode, onMode, owner, repo, onNewWorkflow }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish: () => void; view: View; onView: (v: View) => void; mode: Mode; onMode: (m: Mode) => void; owner: string; repo: string; onNewWorkflow: () => void }) {
+/** `external`: an external graph covers the repo graph, so no toolbar edits (spec §6.3 item 11). */
+function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, onView, mode, onMode, owner, repo, onNewWorkflow, external }: { store: EditorStore; files: CiFile[]; canWrite: boolean; baseHead: string; changed: ChangedFile[]; onPublish: () => void; view: View; onView: (v: View) => void; mode: Mode; onMode: (m: Mode) => void; owner: string; repo: string; onNewWorkflow: () => void; external: boolean }) {
   const hunks = useMemo(() => changed.reduce((n, f) => n + structuredPatch(f.path, f.path, f.before, f.after ?? "", "", "", { context: 0 }).hunks.length, 0), [changed]);
   const tab = (v: View) => ({
     role: "tab",
@@ -204,7 +206,7 @@ function TopBar({ store, files, canWrite, baseHead, changed, onPublish, view, on
             <button {...tab("graph")}>Graph</button>
             <button {...tab("yaml")}>YAML</button>
           </div>
-          {canWrite && <Toolbar store={store} files={files} owner={owner} repo={repo} onNewWorkflow={onNewWorkflow} />}
+          {canWrite && !external && <Toolbar store={store} files={files} owner={owner} repo={repo} onNewWorkflow={onNewWorkflow} />}
         </>
       )}
       <div className="flex-1" />

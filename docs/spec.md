@@ -300,6 +300,17 @@ External check apps (codeql etc.) and legacy commit statuses are not shown: they
     - Never-run workflows/jobs have no outline.
     - While any shown run is active, refresh like the Actions run list (tech plan §7).
     - Click on a frame or job opens a right side panel (in place of Properties) with the runs list of that workflow, same as Actions `?workflow=<id>` (for a `ci` file: runs of its calling entry workflows); a row opens the Run card.
+11. External `uses` as graphs (read-only), in both Edit and View. "External" = any `owner/repo[/path]@ref` that is not one of the canvas's own `ci` files (other repos, and this repo at another ref).
+    - Open: double-click a job whose `uses` is external, an "Open as graph" button next to an external `uses` (job or step) in the properties panel, and an "Open `owner/repo[/path]@ref`" field in the graph window. Local (`./…`) and `docker://` uses are not openable.
+    - The graph window shows the opened target in place of the repo graph. Breadcrumbs at the top of the graph window: `<this repo>` › `owner/repo/path@ref` › … (one crumb per level). A crumb click goes back to that level; Esc goes one level up; the first crumb returns to the repo graph with its viewport and selection kept. Nested external `uses` inside an opened target open the same way, any depth.
+    - Reusable workflow (`.github/workflows/*.y(a)ml`): one frame, jobs as nodes, `needs` arrows, same node look and LR auto layout as the repo graph.
+    - Composite action (`runs.using: composite`): one frame named after the action, steps as nodes in order with arrows between consecutive steps. A step node shows its `name` (or `id`), and `uses` or the first line of `run`, plus an `if` badge.
+    - JavaScript (`node*`) or Docker action: one node with `runs.using` and `main`/`image`.
+    - The frame header lists inputs (name, required, default) and outputs of the target. Clicking a node shows its read-only properties (`with`, `env`, `run`, `if`) in the right panel.
+    - Everything is read-only: no toolbar edits, drag, connect, delete, publish of external targets, no pinned layout (auto layout only).
+    - Live state in View, the way GitHub shows it: only what really ran as part of this repo's runs, and only when the target's owner is the user or an organization of their installations (other owners: no outline). Statuses come from the last run of the calling entry workflow in this repo (header branch selection), never from runs in the target's own repo. Reusable workflow jobs take the status of the jobs GitHub names `<caller job> / <called job>` (each deeper level adds ` / <job>`). A composite, JavaScript or Docker action has no inner statuses in the API: its frame or node takes the status of the calling step. A target opened by ref (no caller in the path) has no live state.
+    - Source: the Worker reads the file with the user's token (`contents/{path}?ref=`: the workflow file itself, or `{path}/action.yml`, then `action.yaml`) and returns its text; parsing is on the client, cached per `uses` string for the tab session. A `uses` without `@ref` is an error.
+    - Errors (no access, not found, bad YAML, no `action.yml`/`action.yaml` at the path) show in the graph window with the breadcrumbs in place.
 
 ### 6.4 Editor panels and actions
 
@@ -428,6 +439,8 @@ If a value is defined via alias/anchor/merge key, or in a flow style that can't 
 | A17 | Search for `manual builds` and get a 200 Markdown response with a matching homepage excerpt and link. An unrelated query returns no matches. Verify the search marker and matching discovery fields in HTML and Markdown without executing JavaScript. |
 | A18 | Fetch both public resource documents without credentials. Verify the resource matches each discovery URL, the issuer matches the authorization server metadata and both advertise `mcp`. Follow the `POST /mcp` 401 challenge to the MCP document. |
 | A19 | Load the signed-out page in a WebMCP browser and call the public tool without clicking. Sign in, search for a repo and open a run. Verify form parameters follow the visible fields and filling a form alone never starts a run. After session expiry only public help remains. |
+| A20 | With mocked GitHub: open an external reusable workflow from a job, a composite action from a step and a JS action by ref. Each shows the right graph read-only; a nested `uses` opens one level deeper; breadcrumbs and Esc return level by level to the repo graph with its viewport kept. A missing file shows the error in the graph window. |
+| A21 | With mocked GitHub, in View: a reusable workflow of the user's own org opened from a caller job shows the statuses of the caller run's `<caller job> / <called job>` jobs; a composite action opened from a step takes that step's status; the same workflow under a foreign owner, and any target opened by ref, has no outline. No request goes to the target repo's runs. |
 
 Pre-implementation checks (on a test repo):
 

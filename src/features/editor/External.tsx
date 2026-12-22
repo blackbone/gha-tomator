@@ -110,7 +110,7 @@ export function ExternalCanvas({ store, ctx, branch }: { store: EditorStore; ctx
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]"))) return;
+      if (e.key !== "Escape" || e.defaultPrevented || (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable], [role=dialog], [aria-modal]"))) return;
       store.closeExternal(store.getState().external.length - 1);
     };
     window.addEventListener("keydown", onKey);

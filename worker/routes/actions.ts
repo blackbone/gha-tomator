@@ -3,7 +3,7 @@ import { parse } from "yaml";
 import type { HonoEnv } from "../env";
 import { gh, ghFetch, ghError } from "../gh";
 import { botHeaders } from "../web-bot-auth";
-import { splitAction } from "../../shared/uses";
+import { inputList, splitAction } from "../../shared/uses";
 import type { ActionHit, ActionInfo, UsesSource } from "../../src/api/types";
 
 export { splitAction };
@@ -23,16 +23,10 @@ export function inputsOf(text: string): Pick<ActionInfo, "name" | "description" 
   } catch {
     return { inputs: [] };
   }
-  const ins = y?.inputs && typeof y.inputs === "object" ? y.inputs : {};
   return {
     name: typeof y?.name === "string" ? y.name : undefined,
     description: typeof y?.description === "string" ? y.description : undefined,
-    inputs: Object.entries<any>(ins).map(([key, v]) => ({
-      key,
-      required: v?.required === true || v?.required === "true",
-      ...(v?.default !== undefined && v?.default !== null && { default: String(v.default) }),
-      ...(typeof v?.description === "string" && { description: v.description.trim() }),
-    })),
+    inputs: inputList(y?.inputs),
   };
 }
 
